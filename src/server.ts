@@ -72,6 +72,7 @@ import { getTenant, setOnboardingStatus, updateOrgProfile, ensureAllTenantsIniti
 import { tenantIdFromSession } from './core/types/branded.js';
 import * as stripeAgent  from './agents/stripe/graph.js';
 import * as holdedAgent  from './agents/holded/graph.js';
+import { runHoldedIngestion } from './agents/holded/ingestion-graph.js';
 import * as glopAgent    from './agents/glop/graph.js';
 import * as gmailAgent   from './agents/gmail/graph.js';
 import * as outlookAgent from './agents/outlook/graph.js';
@@ -694,6 +695,15 @@ app.post('/api/integrations/:id/connect', requireAuthApi, async (req, res) => {
           tenantId, agentId: holdedAgent.HOLDED_AGENT_ID, workflow: 'refresh', integrationId: 'holded',
         });
         await connectIntegration(tenantId, 'holded', {});
+        // Initial backfill — pulls the full history (most-recent 25 + all-time
+        // 100) via the IngestionGraph and writes both Mongo + FalkorDB. Fire-
+        // and-forget — the agentic-login path does the same; the route
+        // shouldn't block on what can take minutes for large accounts.
+        // Without this the scheduled refresh only sees the last 7 days, so a
+        // brand-new connection starts at 0 transactions.
+        runHoldedIngestion(tenantId).catch((err) => {
+          console.error(`[api/integrations/holded/connect] backfill failed: ${err?.message ?? err}`);
+        });
         // Inline second step: prompt for an OPTIONAL Spanish digital cert.
         // The wizard renders certPrompt as a follow-on form. Skipping leaves
         // Holded connected for API-key-only operations.
