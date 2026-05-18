@@ -18,6 +18,7 @@
 import { Router, type Express, type Request, type Response } from 'express';
 import multer from 'multer';
 import { runCertLoginStream, type LoginEvent } from '../core/cert-login/graph.js';
+import { runPassphraseHint } from '../core/cert-login/passphrase-hint-graph.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -41,6 +42,22 @@ export function attachCertLoginRoutes(app: Express): void {
       nif:           req.session?.user?.nif ?? null,
       fullName:      req.session?.user?.name ?? null,
     });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Passphrase hint — extract NIF from filename (FNMT/idCAT export pattern).
+  // UI calls this on file-drop to pre-populate the passphrase input. Runs
+  // through the LangGraph in src/core/cert-login/passphrase-hint-graph.ts.
+  // ---------------------------------------------------------------------------
+  router.post('/cert/passphrase-hint', async (req: Request, res: Response) => {
+    const filename = typeof req.body?.filename === 'string' ? req.body.filename : '';
+    try {
+      const result = await runPassphraseHint(filename);
+      res.json(result);
+    } catch (err: any) {
+      // Fail open — the user can still type a passphrase manually.
+      res.json({ nif: null, source: 'none', error: String(err?.message ?? err) });
+    }
   });
 
   // ---------------------------------------------------------------------------

@@ -134,6 +134,10 @@ html, body { height: 100%; font-family: var(--font); font-size: 14px; }
   transition: border-color .15s;
 }
 .cert-pw input:focus { border-color: var(--accent); }
+.cert-pw input[data-autofilled="nif"] {
+  background: #0e1730;
+  border-color: #2c4a8a;
+}
 
 .btn-cert {
   width: 100%;

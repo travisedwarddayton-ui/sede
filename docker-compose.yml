@@ -1,56 +1,42 @@
 services:
 
   # ── Application ────────────────────────────────────────────────────────────
-  contra:
+  sede:
     build: .
     ports:
-      - "3200:3200"
+      - "3201:3200"            # host 3201 so it coexists with contra on 3200
     env_file: .env
     environment:
-      MONGO_URI: mongodb://mongo:27017/contra
+      MONGO_URI: mongodb://mongo:27017/sede
       FALKORDB_HOST: falkordb
       FALKORDB_PORT: 6379
       REDIS_HOST: redis
       REDIS_PORT: 6379
       BROWSERLESS_URL: ws://browserless:3000
-      # Agentic-login browser source.
-      #   local-cdp  → connect to the user's real, locally-running Chromium
-      #                browser (Brave/Chrome/Edge/Arc) via
-      #                host.docker.internal:9222. Requires the browser to be
-      #                launched once with --remote-debugging-port=9222
-      #                (run ./scripts/launch-browser-cdp.sh on the host).
-      #                Pro: zero Google re-login — uses existing session.
-      #   browserless → spawn a fresh disposable Chromium inside the
-      #                 browserless container. Pro: no host setup. Con:
-      #                 user re-enters Google credentials per provider.
+      # Agentic-login browser source (Holded / other integration logins).
       BROWSER_SOURCE: local-cdp
       LOCAL_CDP_URL: http://host.docker.internal:9222
-      # Force Node to resolve host.docker.internal to IPv4 first. Docker
-      # Desktop registers both A (192.168.65.254) and AAAA (fdc4:...::254)
-      # records, but only the IPv4 path is routable from the container to
-      # the host. Without this, Playwright's undici client picks the IPv6
-      # record and fails with ENETUNREACH before it can even try IPv4.
       NODE_OPTIONS: --dns-result-order=ipv4first
-      # CalendarPlanGraph rollout (2026-05-15). When true, plan_week
-      # routes through src/agents/calendar/graph.ts (14-node
-      # TargetStateReconciler with per-kind shape subgraphs + HITL
-      # approval gate). When unset/false, plan_week stays on the v1
-      # monolithic plan-week.ts path. See approve_week_plan tool for
-      # resuming a thread paused at the approval gate.
       CALENDAR_LANGGRAPH: "true"
+      # Cert-login KMS — required at first cert upload. Forwarded from .env
+      # so the user can flip the four SEDE_* vars without editing compose.
+      SEDE_GCP_PROJECT:  ${SEDE_GCP_PROJECT:-}
+      SEDE_KMS_LOCATION: ${SEDE_KMS_LOCATION:-europe-southwest1}
+      SEDE_KMS_KEYRING:  ${SEDE_KMS_KEYRING:-}
+      SEDE_KMS_KEY:      ${SEDE_KMS_KEY:-}
+      # @google-cloud/kms picks up credentials from this file path. We mount
+      # the host's gcloud ADC so the container talks to GCP as the developer.
+      # Replace with a Workload Identity SA mount for production.
+      GOOGLE_APPLICATION_CREDENTIALS: /gcloud/sede-app-sa.json
     extra_hosts:
-      # Mac/Windows Docker Desktop resolves host.docker.internal
-      # automatically; this line is a no-op there. On Linux it's required
-      # so the contra container can reach the user's Chrome on 9222.
       - "host.docker.internal:host-gateway"
     volumes:
-      # Persist per-tenant mcporter.json (MCP server registrations + OAuth
-      # access tokens). Without this, every `docker compose build contra`
-      # wipes the file because /var/contra lives in the container's
-      # writable layer. Tokens are encrypted in Mongo too — boot-time
-      # re-register will rebuild this dir from connected_integrations on
-      # cold start, but the volume avoids the round-trip on every rebuild.
       - tenant_data:/var/contra
+      # Sede service-account key (sede-app@sede-prod-40e578) — least-privilege
+      # for cert envelope encryption. Identity lives in sede-prod-40e578; the
+      # KMS key it operates on lives cross-project in spring-iris-316216
+      # (which already has billing). Read-only mount.
+      - ${HOME}/.config/sede/sede-app-sa.json:/gcloud/sede-app-sa.json:ro
     depends_on:
       mongo:
         condition: service_healthy
@@ -65,8 +51,7 @@ services:
   # ── MongoDB ────────────────────────────────────────────────────────────────
   mongo:
     image: mongo:7
-    ports:
-      - "27017:27017"
+    # No host port — sede-internal only. Inspect via `docker compose exec mongo mongosh`.
     volumes:
       - mongo_data:/data/db
     healthcheck:
@@ -80,8 +65,7 @@ services:
   # ── FalkorDB ───────────────────────────────────────────────────────────────
   falkordb:
     image: falkordb/falkordb:latest
-    ports:
-      - "6379:6379"
+    # No host port — collides with contra's FalkorDB on 6379 otherwise.
     volumes:
       - falkordb_data:/data
     healthcheck:
@@ -92,44 +76,22 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  # ── Browserless (Chromium with CDP — backs the agentic-login remote browser) ──
-  # Used by integrations whose API auth flow needs the user to log in to the
-  # provider with their normal credentials (Holded today). Contra's server
-  # connects to this container via Playwright CDP, opens the provider's login
-  # page, screencasts it to the user's popup over WebSocket, forwards
-  # input back. Once login is detected, the agent script takes over and
-  # extracts the API key. Browserless v1 (free, FOSS) is what's exposed here.
+  # ── Browserless (Chromium with CDP, for non-cert integration logins) ──────
   browserless:
     image: browserless/chrome:latest
     environment:
       CONNECTION_TIMEOUT: 600000
       MAX_CONCURRENT_SESSIONS: "10"
       KEEP_ALIVE: "true"
-      # Anti-bot-detection flags. Without these, sites with bot-detection
-      # (Holded, Cloudflare, etc.) detect the headless browser via
-      # navigator.webdriver and the "HeadlessChrome" user-agent and either
-      # silently reject logins or surface captcha. We:
-      #   --disable-blink-features=AutomationControlled
-      #     → removes navigator.webdriver
-      #   --user-agent=…
-      #     → replaces "HeadlessChrome/X" with "Chrome/X" (otherwise even a
-      #       real keystroke is rejected as bot input on strict sites)
-      #   --lang=en-US
-      #     → normalizes the locale tuple
       DEFAULT_LAUNCH_ARGS: '["--disable-blink-features=AutomationControlled","--no-sandbox","--lang=en-US","--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.6167.85 Safari/537.36"]'
-    # Internal only — contra reaches it via http://browserless:3000 inside the
-    # network. No host port exposed (sandboxed, only contra talks to it).
     expose:
       - "3000"
     restart: unless-stopped
 
-  # ── Redis (BullMQ queues, per-tenant key-prefix isolation) ────────────────
+  # ── Redis (BullMQ queues) ────────────────────────────────────────────────
   redis:
     image: redis:7-alpine
-    # Host port 6380 to avoid colliding with FalkorDB on 6379. Inside the
-    # docker network, contra connects via REDIS_HOST=redis on standard 6379.
-    ports:
-      - "6380:6379"
+    # No host port — sede-internal only.
     volumes:
       - redis_data:/data
     command: ["redis-server", "--appendonly", "yes"]

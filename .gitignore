@@ -38,3 +38,6 @@ coverage/
 
 # TypeScript
 *.tsbuildinfo
+
+# Service-account credentials (out-of-tree mount target — defensive)
+sede-app-sa.json

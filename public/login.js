@@ -31,8 +31,42 @@
     submit.disabled       = false;
   }
 
+  /**
+   * FNMT and idCAT export cert filenames typically contain the holder's
+   * NIF/NIE (e.g. "Z2565215F.p12"). For many users that same NIF is the
+   * cert passphrase. We POST the filename through a server-side LangGraph
+   * that extracts + checksum-validates the ID, then pre-fill the field.
+   * If the user's passphrase is different, they overwrite.
+   */
+  async function autoPopulatePassphrase(filename) {
+    if (!filename) return;
+    // Don't clobber a passphrase the user has already typed.
+    if (pwInput.value && pwInput.value.length > 0) return;
+    try {
+      const r = await fetch('/auth/cert/passphrase-hint', {
+        method:      'POST',
+        headers:     { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body:        JSON.stringify({ filename }),
+      });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (data && data.nif) {
+        pwInput.value = data.nif;
+        pwInput.dispatchEvent(new Event('input'));
+        // Light visual hint so the user knows it was auto-filled.
+        pwInput.setAttribute('data-autofilled', 'nif');
+      }
+    } catch { /* fail open — manual entry still works */ }
+  }
+
+  function onFileSelected(file) {
+    setFileLabel(file ? file.name : null);
+    if (file) autoPopulatePassphrase(file.name);
+  }
+
   fileInput.addEventListener('change', () => {
-    setFileLabel(fileInput.files && fileInput.files[0] ? fileInput.files[0].name : null);
+    onFileSelected(fileInput.files && fileInput.files[0] ? fileInput.files[0] : null);
   });
 
   ['dragenter', 'dragover'].forEach((evt) =>
@@ -43,7 +77,7 @@
     const files = e.dataTransfer && e.dataTransfer.files;
     if (files && files.length > 0) {
       fileInput.files = files;
-      setFileLabel(files[0].name);
+      onFileSelected(files[0]);
     }
   });
 
