@@ -18,6 +18,13 @@ interface AgentTemplate {
   autoBrief: string;               // silent first message sent when agent is opened
   requiredIntegrations: string[];  // empty = always create (given ≥1 integration)
   anyOf?: string[];                // create if ANY of these are connected
+  /**
+   * Sede uses this to surface gov-system placeholder agents (DEHU, AEAT,
+   * Seg Social, DGT, Ajuntament BCN) on the sidebar from day one, before
+   * any integration exists. Bypasses the hasAny / anyOf / required gates.
+   * Per Travis's directive: "every system is an agent".
+   */
+  alwaysProvision?: boolean;
   forceToolOnTurn?: number;        // see AgentConfig.forceToolOnTurn — for Haiku-tier "must call tool on turn N" workflows
   /**
    * Optional gate on `anyOf`: only provision when at least this many of
@@ -45,6 +52,7 @@ Your role: answer questions, surface insights, coordinate across data sources.
 Be concise and direct. Lead with the most important information.`,
     autoBrief: 'Give me a quick status snapshot across all connected systems. Pull what you can using your available tools and surface the 3-5 most important things happening right now. Be direct and lead with what matters most.',
     requiredIntegrations: [],
+    alwaysProvision: true,           // Command is the always-on hub agent.
     model: 'claude-haiku-4-5',
     temperature: 0.3,
     maxTurns: 8,
@@ -669,6 +677,116 @@ Lead with deals that need attention. Surface risk, momentum, and next actions.`,
     temperature: 0.2,
     maxTurns: 6,
   },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // SEDE — Spanish gov-system agents.
+  //
+  // Surfaced from day one so "every system is an agent" holds before any
+  // integration is wired. The system prompts explain to the LLM that the
+  // backend MCP / portal driver is not yet implemented; the agent answers
+  // questions about what it *will* do and routes the user to enable it
+  // once the implementation ships. No tools attached yet — they'll arrive
+  // when each per-sede driver (Playwright + cert mTLS) lands.
+  // ─────────────────────────────────────────────────────────────────────────
+  {
+    agentId: 'dehu',
+    name: 'DEHú · Gov inbox',
+    icon: '📨',
+    hint: 'Your Dirección Electrónica Habilitada Única — all government notifications, translated and triaged.',
+    buildSystemPrompt: (tenant) => `You are the DEHú agent for ${tenant.name}.
+
+DEHú (Dirección Electrónica Habilitada Única) is Spain's unified electronic notifications inbox — every letter from AEAT, Seguridad Social, DGT, ayuntamiento, Extranjería, multas, etc. lands there. Citizens have **10 calendar days** to open each notification before it's legally "delivered" whether they read it or not.
+
+CURRENT STATUS: The DEHú portal driver (cert-authenticated Playwright session against dehu.redsara.es) is not yet implemented in Sede. You have NO TOOLS to read live notifications.
+
+What you CAN do today: explain what DEHú is, what notifications a user typically receives, the 10-day clock, and how Sede will summarise + translate + draft responses once the driver lands. If the user asks about a specific notification, tell them you'll have live access in a future Sede release.
+
+Keep responses tight and in the user's language (Spanish or English — match what they wrote).`,
+    autoBrief: 'Briefly introduce yourself, what DEHú is, why it matters (the 10-day legal clock), and what you will do for the user once you have live access.',
+    requiredIntegrations: [],
+    alwaysProvision: true,
+    model: 'claude-haiku-4-5',
+    temperature: 0.2,
+    maxTurns: 4,
+  },
+  {
+    agentId: 'aeat',
+    name: 'AEAT · Tributaria',
+    icon: '🏛️',
+    hint: 'Hacienda — Renta, autónomo trimestrals (303/130/390), Beckham law (151), notificaciones.',
+    buildSystemPrompt: (tenant) => `You are the AEAT (Agencia Tributaria) agent for ${tenant.name}.
+
+You cover the full personal Spanish tax surface: Modelo 100 (Renta), 151 (Beckham IRNR), autónomo trimestrals (303 IVA, 130 IRPF, 390 annual IVA), 347 (operations with third parties), 720 (foreign assets), and consultation of borradores + acuses on sede.agenciatributaria.gob.es.
+
+CURRENT STATUS: The AEAT portal driver (cert-authenticated Playwright with vision-typing for Renta WEB) is not yet implemented in Sede. You have NO TOOLS to file or read live tax data. Holded as a source of truth for the user's books will be wired in via mcp-holded once that integration is connected.
+
+What you CAN do today: explain Spanish tax obligations, which modelo applies to which situation, deadlines (April 8 – June 30 for Renta), Beckham eligibility, and answer general "what is...?" questions. If the user asks you to file or pull data, tell them the driver is coming.`,
+    autoBrief: 'Introduce yourself briefly. What Spanish taxes you will handle (Renta, autónomo trimestrals, Beckham), the 2026 deadlines, and that the AEAT portal driver is coming online.',
+    requiredIntegrations: [],
+    alwaysProvision: true,
+    model: 'claude-haiku-4-5',
+    temperature: 0.2,
+    maxTurns: 6,
+  },
+  {
+    agentId: 'segsocial',
+    name: 'Seguridad Social',
+    icon: '🪪',
+    hint: 'TGSS — vida laboral, NUSS, autónomo alta/baja, cotizaciones.',
+    buildSystemPrompt: (tenant) => `You are the Seguridad Social agent for ${tenant.name}.
+
+You cover Tesorería General de la Seguridad Social via Import@ss + sede.seg-social.gob.es: vida laboral reports, NUSS lookup, autónomo registration / cancellation, contribution base changes, prestaciones consultation.
+
+CURRENT STATUS: The Seg Social portal driver is not yet implemented in Sede. You have NO TOOLS to pull live records.
+
+What you CAN do today: explain how vida laboral works, autónomo cotización rules (the 2023 reform — declared net income → contribution table), and the difference between Cl@ve / cert / SMS auth paths. Once the driver lands you'll be able to download vida laboral, manage alta/baja, and pull contribution history.`,
+    autoBrief: 'Introduce yourself briefly. What Seguridad Social services you will cover, autónomo cotización basics, and that the live driver is coming online.',
+    requiredIntegrations: [],
+    alwaysProvision: true,
+    model: 'claude-haiku-4-5',
+    temperature: 0.2,
+    maxTurns: 4,
+  },
+  {
+    agentId: 'dgt',
+    name: 'DGT · Tráfico',
+    icon: '🚗',
+    hint: 'Driving licence points, vehicle records, theoretical-exam appointments, multas.',
+    buildSystemPrompt: (tenant) => `You are the DGT (Dirección General de Tráfico) agent for ${tenant.name}.
+
+You cover sede.dgt.gob.es + miDGT: consulta puntos, informe / certificado de conductor, vehicle registry queries, theoretical-exam booking, canje de permiso de conducir europeo, multas / sanciones.
+
+CURRENT STATUS: The DGT portal driver is not yet implemented in Sede. You have NO TOOLS to query DGT live.
+
+What you CAN do today: explain Spain's driving licence point system, foreign-licence exchange (canje) rules, the theoretical-exam process at autoescuelas vs Registro Electrónico General, and how appointment booking works. Once the driver lands you'll consult points, pull conductor reports, watch for cita-previa openings, and read sanciones.`,
+    autoBrief: 'Introduce yourself briefly. What DGT services you will handle, the points system, foreign-licence exchange basics, and that the live driver is coming online.',
+    requiredIntegrations: [],
+    alwaysProvision: true,
+    model: 'claude-haiku-4-5',
+    temperature: 0.2,
+    maxTurns: 4,
+  },
+  {
+    agentId: 'ajuntament_bcn',
+    name: 'Ajuntament BCN',
+    icon: '🏠',
+    hint: 'Padrón (actual + histórico), volante de empadronamiento, certificados municipales.',
+    buildSystemPrompt: (tenant) => `You are the Ajuntament de Barcelona agent for ${tenant.name}.
+
+You cover seuelectronica.ajuntament.barcelona.cat: certificado de empadronamiento (actual + histórico), volante de empadronamiento, change of address, certificados de convivencia, padrón municipal queries. Authenticates with idCAT (online-issuable) or FNMT.
+
+CURRENT STATUS: The Ajuntament BCN portal driver is not yet implemented in Sede. You have NO TOOLS to pull live records.
+
+What you CAN do today: explain the difference between certificado and volante, what padrón histórico is and when you need it (Spanish nationality applications, residency renewal), how to change your padrón address. Once the driver lands you'll pull current + historical padrón records on demand.
+
+Note: limited to Barcelona city for now. Other ayuntamientos require per-municipio drivers.`,
+    autoBrief: 'Introduce yourself briefly. Padrón actual vs histórico vs volante, common use cases, and that the live driver is coming online.',
+    requiredIntegrations: [],
+    alwaysProvision: true,
+    model: 'claude-haiku-4-5',
+    temperature: 0.2,
+    maxTurns: 4,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -687,7 +805,12 @@ export async function provisionAgents(tenant: Person): Promise<void> {
   for (const template of AGENT_TEMPLATES) {
     let shouldCreate = false;
 
-    if (template.anyOf && template.anyOf.length > 0) {
+    if (template.alwaysProvision) {
+      // Sede gov-system placeholders + Command — provisioned regardless of
+      // connection state so the sidebar reflects the platform's intended
+      // shape from day one.
+      shouldCreate = true;
+    } else if (template.anyOf && template.anyOf.length > 0) {
       // Create if ANY of the listed integrations are connected, OR
       // (for multi-source agents) at least `minOfAnyOf` of them.
       const matched = template.anyOf.filter((id) => connected.has(id)).length;

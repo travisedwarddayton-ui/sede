@@ -28,7 +28,8 @@ import { sedePing, type PingResult } from './sede-ping.js';
 import { seal } from '../kms.js';
 import { upsertCert, findCertByNif, type StoredCert } from '../db/certs.js';
 import { personsCol } from '../db/mongo.js';
-import { getOrCreateTenant } from '../tenant.js';
+import { getOrCreateTenant, getTenant, setOnboardingStatus } from '../tenant.js';
+import { provisionAgents } from '../../agents/provisioner.js';
 
 // ---------------------------------------------------------------------------
 // Event log — streamed to the browser as it grows
@@ -318,6 +319,21 @@ async function persist(s: LoginState): Promise<Update> {
       { tenantId },
       { $set: { name: id.fullName, primaryEmail: placeholderEmail, updatedAt: now } },
     );
+  }
+
+  // Cert-auth tenants skip the corporate "org name + industry" wizard —
+  // the cert IS the verified identity; for autónomos / personal users that
+  // form was always corporate-speak that doesn't fit. Flip to active so
+  // the dashboard loads directly. Provision the Sede agent inventory
+  // (Command + DEHU/AEAT/Seg Social/DGT/Ajuntament stubs) so the sidebar
+  // reflects "every system is an agent" from the moment the user signs in.
+  try {
+    await setOnboardingStatus(tenantId, 'active');
+    const tenantDoc = await getTenant(tenantId);
+    if (tenantDoc) await provisionAgents(tenantDoc);
+  } catch (err: any) {
+    // Non-fatal: dashboard will still load; agents will be empty until next login.
+    console.warn(`[cert-login/persist] provisioning skipped: ${String(err?.message ?? err)}`);
   }
 
   return {
