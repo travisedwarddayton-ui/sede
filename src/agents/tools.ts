@@ -7,6 +7,7 @@ import { invokeCreateEvent, GCAL_MCP_SERVER_NAME } from './google-calendar/graph
 import { callToolForTenant } from '../core/agents/mcp.js';
 import type { TenantId } from '../core/types/branded.js';
 import { runBeckhamEstimator } from './aeat/beckham-151/graph.js';
+import { runHoldedBridge }     from './aeat/holded-bridge/graph.js';
 
 // ---------------------------------------------------------------------------
 // Tool definitions per integration
@@ -426,6 +427,20 @@ const PRESENTATION_TOOLS: Tool[] = [
 // ---------------------------------------------------------------------------
 
 const AEAT_TOOLS: Tool[] = [
+  {
+    name: 'enrich_beckham_151_from_holded',
+    description:
+      'Run the Holded-fiscal-year bridge LangGraph: pulls the tenant\'s Holded transactions for the tax year, classifies each as Spanish-source / foreign-source / unclassified, builds a suggested BeckhamEstimatorInput from the data, raises anomaly flags, and returns a chart manifest of pre-baked KPI / pie / bar / line / stacked-bar specs the Beckham 151 agent should emit via the `chart` tool. ' +
+      'Call this BEFORE compute_beckham_151_liability. After receiving the result, render each chart in chartManifest via the chart tool, surface anomalies, then walk the user through confirming/adjusting suggestedEstimatorInput before invoking compute_beckham_151_liability with the final numbers.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        tax_year:                  { type: 'number', description: 'Tax year the return covers (e.g. 2025 for the return filed in 2026).' },
+        modelo_149_election_year:  { type: 'number', description: 'Calendar year the user filed Modelo 149 — needed downstream by the estimator.' },
+      },
+      required: ['tax_year', 'modelo_149_election_year'],
+    },
+  },
   {
     name: 'compute_beckham_151_liability',
     description:
@@ -990,6 +1005,16 @@ export async function executeTool(
       // the client. We echo back a tiny ack so the agent can reason
       // about whether to emit follow-up cards.
       return { card_emitted: true, type: input.type, title: input.title };
+    }
+
+    // ── AEAT — Holded → Modelo 151 bridge ──────────────────────────────────
+    case 'enrich_beckham_151_from_holded': {
+      const result = await runHoldedBridge({
+        tenantId:              tenantId as any,
+        taxYear:               Number(input.tax_year),
+        modelo149ElectionYear: Number(input.modelo_149_election_year),
+      });
+      return result;
     }
 
     // ── AEAT — Beckham Modelo 151 estimator ─────────────────────────────────
