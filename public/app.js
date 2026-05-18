@@ -1246,6 +1246,10 @@ async function sendDraft() {
 function renderBeckham151View() {
   const main = document.getElementById('main-area');
   const years = beckham151YearOptions();
+  // Single-canvas layout: header, scrolling cards area, sticky input.
+  // No separate chat pane — user prompts render as inline chips, agent
+  // responses are cards, and brief text headlines appear above the
+  // cards they describe. No paragraphs.
   main.innerHTML = `
     <div class="bk151-view">
       <div class="bk151-header">
@@ -1267,25 +1271,25 @@ function renderBeckham151View() {
         </div>
       </div>
 
-      <div class="bk151-dashboard" id="bk151-dashboard">
-        <div class="bk151-dashboard-empty" id="bk151-dashboard-empty">Loading dashboard…</div>
+      <div class="bk151-canvas" id="bk151-canvas">
+        <div class="bk151-canvas-empty" id="bk151-canvas-empty">Loading your Beckham dashboard…</div>
         <div class="bk151-dashboard-grid" id="bk151-dashboard-grid"></div>
+        <!-- chat-messages id kept so the existing handleSend pipeline writes
+             any required clarifying questions here, but it's collapsed to
+             a thin chip-style appearance via CSS. -->
+        <div class="chat-messages bk151-chat-trail" id="chat-messages"></div>
       </div>
 
-      <div class="bk151-chat">
-        <div class="bk151-chat-header">Ask the agent — adjust inputs, compute liability, run what-ifs</div>
-        <div class="chat-messages" id="chat-messages"></div>
-        <div class="chat-input-area">
-          <div class="chat-input-row">
-            <textarea class="chat-textarea" id="chat-input" rows="1"
-              placeholder="Adjust an input, run a what-if, or ask about Beckham…"></textarea>
-            <button class="btn-send" id="btn-send" disabled>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="22" y1="2" x2="11" y2="13"></line>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-              </svg>
-            </button>
-          </div>
+      <div class="bk151-input-bar">
+        <div class="chat-input-row">
+          <textarea class="chat-textarea" id="chat-input" rows="1"
+            placeholder="Compute, adjust, or run a what-if…"></textarea>
+          <button class="btn-send" id="btn-send" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
         </div>
       </div>
     </div>
@@ -1313,24 +1317,20 @@ function beckham151YearOptions() {
 }
 
 function fireBeckham151Refresh() {
-  // Reset the dashboard grid; Haiku is about to repopulate it.
-  const grid    = document.getElementById('bk151-dashboard-grid');
-  const empty   = document.getElementById('bk151-dashboard-empty');
-  if (grid)  grid.innerHTML = '';
+  // Reset the dashboard grid + chat trail; Haiku repopulates from scratch.
+  const grid  = document.getElementById('bk151-dashboard-grid');
+  const empty = document.getElementById('bk151-canvas-empty');
+  const trail = document.getElementById('chat-messages');
+  if (grid)  grid.innerHTML  = '';
+  if (trail) trail.innerHTML = '';
   if (empty) empty.style.display = 'block';
-  // Fire the auto-brief — Haiku reads the system prompt and the explicit
-  // instruction below to call the bridge for this year + emit all charts.
   const brief =
-    `Refresh the Modelo 151 dashboard for tax year ${bk151TaxYear}. ` +
-    `Call enrich_beckham_151_from_holded with tax_year=${bk151TaxYear} ` +
-    `and modelo_149_election_year=${bk151TaxYear - 1} (placeholder — ask user later). ` +
-    `Then call the chart tool once per item in chartManifest, in order. ` +
-    `After all 6 charts, post a short markdown bullet list of anomalies (if any). ` +
-    `Do NOT compute liability yet — wait for the user to confirm inputs in chat.`;
+    `Dashboard refresh for tax year ${bk151TaxYear}. ` +
+    `Call enrich_beckham_151_from_holded with tax_year=${bk151TaxYear} and modelo_149_election_year=${bk151TaxYear - 1}. ` +
+    `Emit each chartManifest item via the chart tool (no text between charts). ` +
+    `Then for each anomaly, emit a kpi card titled with the anomaly code, subtitle with the message, value 0. ` +
+    `Do NOT write paragraphs — visuals only. If you must ask the user a question, keep it to one short sentence.`;
   handleSend(brief, true);
-  // Hide the loading state after first card arrives — handled inside the
-  // card handler implicitly (cells are appended; if grid has children we
-  // hide the empty state).
   const observer = new MutationObserver(() => {
     if (grid && grid.children.length > 0 && empty) {
       empty.style.display = 'none';
@@ -1404,7 +1404,13 @@ async function handleSend(text, hidden = false) {
   sending = true;
 
   if (!hidden) {
-    appendMsg('user', text);
+    // Dashboard views render the user prompt as a compact inline chip
+    // (no avatar / bubble) inside the same canvas the cards live in.
+    if (cardTarget === 'dashboard') {
+      appendUserChip(text);
+    } else {
+      appendMsg('user', text);
+    }
     const input = document.getElementById('chat-input');
     if (input) { input.value = ''; input.style.height = 'auto'; }
     const btn = document.getElementById('btn-send');
@@ -1471,10 +1477,9 @@ async function handleSend(text, hidden = false) {
           scrollChat();
 
         } else if (event.type === 'card') {
-          // Chart card routing: dashboard views (Beckham 151 today) take
-          // their cards out of the chat scrollback entirely so the user
-          // sees a stable layout of KPIs and charts rather than an
-          // ever-scrolling stream. Other agents keep the inline pattern.
+          // Chart card routing — dashboard views append into the grid
+          // (cards-only, no chat bubble pollution). Auto-scroll new
+          // cards into view so the user sees the agent "working".
           if (cardTarget === 'dashboard') {
             const grid = document.getElementById('bk151-dashboard-grid');
             if (grid) {
@@ -1482,6 +1487,8 @@ async function handleSend(text, hidden = false) {
               wrap.className = 'bk151-dashboard-cell';
               grid.appendChild(wrap);
               renderChartCard(wrap, event.card);
+              const canvas = document.getElementById('bk151-canvas');
+              if (canvas) canvas.scrollTop = canvas.scrollHeight;
             }
           } else {
             if (!agentBubble) {
@@ -1530,6 +1537,20 @@ function appendMsg(role, content) {
 }
 
 // Creates an agent bubble and returns its inner content element for streaming updates
+// Compact inline user chip for dashboard views — sits in the grid flow so
+// agent cards that follow appear "as the response" without a chat-bubble
+// look. Anchored into the dashboard grid so it scrolls with the cards.
+function appendUserChip(text) {
+  const grid = document.getElementById('bk151-dashboard-grid');
+  if (!grid) return;
+  const chip = document.createElement('div');
+  chip.className = 'bk151-user-chip';
+  chip.textContent = text.trim();
+  grid.appendChild(chip);
+  const canvas = document.getElementById('bk151-canvas');
+  if (canvas) canvas.scrollTop = canvas.scrollHeight;
+}
+
 function appendMsgStreaming() {
   const msgs = document.getElementById('chat-messages');
   if (!msgs) return null;

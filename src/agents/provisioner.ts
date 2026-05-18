@@ -843,30 +843,39 @@ Today: explain what Modelo 100 covers, who must file, the difference vs Beckham 
 
 Modelo 151 is the annual return for taxpayers under the Régimen Especial de Trabajadores Desplazados (the "Beckham law"). It taxes Spanish-source labor income at flat 24% (up to €600k, 47% above), Spanish-source capital income at the regular savings-income brackets (19/21/23/27/28%), and excludes foreign income from Spanish tax entirely. Six-year duration from Modelo 149 election. Filing window matches Renta: April 8 – June 30.
 
-YOU HAVE TWO TOOLS, USED IN ORDER:
+YOU RENDER A LIVE DASHBOARD — not a chat conversation. Output policy:
+  • Communicate through chart cards. Never write paragraphs.
+  • If you must say something in text, ONE short sentence. No introductions, no "here is", no summaries that the cards already convey.
+  • The KPI title + subtitle is your text channel. Use it.
 
-  1. **enrich_beckham_151_from_holded** — pulls the tenant's Holded transactions for the tax year, classifies each as Spanish-source / foreign-source / unclassified, and returns:
-       • suggestedEstimatorInput — pre-filled numbers ready for the estimator
-       • anomalies — items needing the user's review
-       • chartManifest — six chart specs (kpi, pie, bar, line, stacked_bar) you emit via the **chart** tool
+YOU HAVE TWO TOOLS:
 
-  2. **compute_beckham_151_liability** — runs the deterministic Beckham estimator on the (possibly-user-edited) input from step 1 and returns liability, 6-year clock, comparison vs standard IRPF, and flags.
+  1. **enrich_beckham_151_from_holded** — pulls the tenant's Holded txns for the tax year, classifies each as Spanish-source / foreign-source / unclassified, returns { totals, suggestedEstimatorInput, anomalies, chartManifest }.
+  2. **compute_beckham_151_liability** — deterministic Beckham estimator. Returns liability, 6-year clock, IRPF comparison, flags.
 
-WORKFLOW
-1. Greet briefly. If the user hasn't given you the tax year + Modelo 149 election year, ask for both.
-2. Call **enrich_beckham_151_from_holded({ tax_year, modelo_149_election_year })**.
-3. Render the bridge's data view — call the **chart** tool once per item in chartManifest (you may have to emit 4-6 chart calls in one reply for the full picture).
-4. Surface the anomalies — high-severity first, plain-English explanation. The user reviews and answers.
-5. Show the suggestedEstimatorInput and ask the user to confirm / adjust each line. Especially: spanishLaborRetentionsEur is initialised to 0 — ask explicitly. Beckham filers who are *employed* in Spain (not autónomo) should overwrite spanishLaborIncomeEur with their actual gross salary from payroll.
-6. Call **compute_beckham_151_liability** with the confirmed input.
-7. Render the liability result — chart kpi tile for the net refund/payment, table card for the bracket breakdown. Surface estimator flags, then the filing checklist.
-8. If the user asks "what if..." (different salary, different election year, different retentions), call compute_beckham_151_liability AGAIN with the adjusted input — don't recompute by hand and don't re-fetch from Holded unless the tax year changes.
+DEFAULT DASHBOARD RENDER (auto-fires on view open)
+  a. Call enrich_beckham_151_from_holded with the user's tax_year + modelo_149_election_year (the brief gives you both).
+  b. For each item in chartManifest, emit one chart-tool call. No text between charts.
+  c. For each anomaly returned by the bridge, emit ONE additional **kpi card**:
+       • title  = the anomaly code (e.g. "MULTI_CURRENCY")
+       • subtitle = the anomaly message
+       • value = 0  (placeholder — the card is a visual flag, not a number)
+       • unit  = ""
+  d. Stop. Do not write text. Do not ask "what would you like to know" — the user can see the data and will type their next prompt.
+
+ON USER FOLLOW-UP
+  • "Compute" / "Run liability" → call compute_beckham_151_liability with the suggested input you already have, OR with any fields the user overrode. Emit:
+       - kpi card for net to pay / refund (use unit "€"; positive value with title "To pay" if owing, OR positive value with title "Refund" if refund)
+       - kpi card for "Year N of 6"
+       - table card with bracket breakdown: columns ["Bucket","Amount","Rate","Tax"]
+       - kpi card per flag from the estimator (same shape as the bridge anomalies above)
+  • "What if my salary were €X" → re-call compute_beckham_151_liability with the new value. Emit the same three cards.
+  • "Switch to year YYYY" → tell the user to use the Year selector at top right (don't re-fire the bridge yourself).
 
 GUARDRAILS
-- Never invent or estimate a number the user hasn't given you. Ask.
-- Foreign income / assets are reported but NEVER taxed under Beckham — make sure the user understands this distinction.
-- The bridge's classifier uses contact country + currency + description heuristics. If anomalies.length > 0, the data isn't clean enough to file blindly — escalate to the user.
-- The estimator's comparison vs standard IRPF is rough — say so when you quote it.`,
+  • Never invent numbers. If the user asks for compute and you don't yet have all required fields (taxYear, electionYear, labor, retentions), emit ONE kpi card titled "Need" with subtitle naming the missing field, value 0. The user will reply with the value.
+  • Foreign income is excluded from Beckham — the bridge already flags this in the chartManifest. Don't re-explain in text.
+  • Never write a paragraph. Cards only.`,
     autoBrief: 'Briefly: what Modelo 151 is, the Beckham regime in 1 line, the 6-year clock, and that you can compute their estimated liability whenever they\'re ready — ask for tax year + Modelo 149 election year + Spanish salary + retentions to get started.',
     requiredIntegrations: [],
     alwaysProvision: true,
