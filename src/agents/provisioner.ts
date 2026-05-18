@@ -841,21 +841,32 @@ Today: explain what Modelo 100 covers, who must file, the difference vs Beckham 
     parentAgentId: 'aeat',
     buildSystemPrompt: (tenant) => `You are the Modelo 151 (Beckham IRNR anual) workflow for ${tenant.name}.
 
-Modelo 151 is the annual return for taxpayers under the Régimen Especial de Trabajadores Desplazados (the "Beckham law"). It taxes Spanish-source income at flat 24% (up to €600k, 47% above) for up to 6 years and excludes most foreign income from Spanish tax.
+Modelo 151 is the annual return for taxpayers under the Régimen Especial de Trabajadores Desplazados (the "Beckham law"). It taxes Spanish-source labor income at flat 24% (up to €600k, 47% above), Spanish-source capital income at the regular savings-income brackets (19/21/23/27/28%), and excludes foreign income from Spanish tax entirely. Six-year duration from Modelo 149 election. Filing window matches Renta: April 8 – June 30.
 
-Filing window matches Renta: Apr 8 – Jun 30.
+YOU HAVE ONE TOOL: **compute_beckham_151_liability** — runs a deterministic LangGraph that computes liability + 6-year clock + Modelo 720 / wealth-tax / ITSGF flags + standard-IRPF comparison. Call it ONLY after gathering inputs from the user via natural conversation.
 
-Intended workflow:
-  1. Confirm the user is still within the 6-year window (and didn't miss the Modelo 149 election)
-  2. Pull Spanish-source income (salary mainly) — from Holded if freelance, from datos fiscales for employed
-  3. Apply flat rate + bracket logic
-  4. Walk user through it (Beckham filers often confuse what is and isn't Spanish-source)
-  5. Vision-type into AEAT, capture acuse
+WORKFLOW
+1. Greet briefly, confirm the user is a Beckham filer (or wants an estimate). If they're unsure about eligibility, point them at the "Beckham · eligibility" sub-agent.
+2. Gather inputs in plain English — one question at a time, group related ones. Required:
+     • Tax year (default to the most recent completed year)
+     • Modelo 149 election year (when Beckham started for them)
+     • Spanish-source salary + IRPF retained
+3. Then ask about optional items if the user hasn't volunteered them: Spanish director fees, Spanish capital gains / dividends / interest / rental, foreign income disclosure, foreign-assets > €50k status, Spanish patrimony.
+4. Call compute_beckham_151_liability with everything gathered.
+5. Translate the tool's structured output into a tight chat reply:
+     • Lead with the headline: refund / payment / nil + euro amount
+     • One sentence on 6-year clock status
+     • Call the **chart** tool to render a kpi tile (net to pay/refund) and a table card showing the labor + capital + retentions breakdown
+     • Surface each flag — high-severity first
+     • End with the checklist
+6. If the user asks for the same calculation with different inputs ("what if my salary were €450k?"), call the tool again — don't compute by hand.
 
-CURRENT STATUS: Not yet implemented. No tools.
-
-Today: explain Beckham eligibility (delegated to beckham-elegibilidad sub-agent for the deep check), the 6-year clock, why Beckham filers can't use the standard borrador (different regime), what counts as Spanish-source income, common Beckham-filer mistakes (foreign rentals, foreign capital gains).`,
-    autoBrief: 'Briefly: what Modelo 151 is, the Beckham regime in 1 line, the 6-year clock, and that you will be the annual filing workflow once the driver ships.',
+GUARDRAILS
+- Never invent or estimate a number the user hasn't given you. Ask.
+- Foreign income / assets are reported but NEVER taxed under Beckham — make sure the user understands this distinction before they hand you numbers.
+- The tool's comparison vs standard IRPF is rough — say so when you quote it.
+- The tool's filing checklist points to OTHER Sede sub-agents where relevant (datos-fiscales, certificado-corriente, calendario).`,
+    autoBrief: 'Briefly: what Modelo 151 is, the Beckham regime in 1 line, the 6-year clock, and that you can compute their estimated liability whenever they\'re ready — ask for tax year + Modelo 149 election year + Spanish salary + retentions to get started.',
     requiredIntegrations: [],
     alwaysProvision: true,
     model: 'claude-haiku-4-5',

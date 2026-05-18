@@ -6,6 +6,7 @@ import { liveInbox } from './live-email.js';
 import { invokeCreateEvent, GCAL_MCP_SERVER_NAME } from './google-calendar/graph.js';
 import { callToolForTenant } from '../core/agents/mcp.js';
 import type { TenantId } from '../core/types/branded.js';
+import { runBeckhamEstimator } from './aeat/beckham-151/graph.js';
 
 // ---------------------------------------------------------------------------
 // Tool definitions per integration
@@ -417,6 +418,41 @@ const PRESENTATION_TOOLS: Tool[] = [
 ];
 
 // ---------------------------------------------------------------------------
+// Sede / AEAT tools — always-available, called by their owning sub-agent.
+//
+// These tools don't need a connected integration — they run pure-compute
+// LangGraphs against user-supplied input. We expose them globally and rely
+// on each owning agent's system prompt to instruct the LLM to call them.
+// ---------------------------------------------------------------------------
+
+const AEAT_TOOLS: Tool[] = [
+  {
+    name: 'compute_beckham_151_liability',
+    description:
+      'Run the Modelo 151 (Beckham IRNR) pre-filing estimator. Returns liability under the Beckham regime, 6-year-clock status, a comparison vs standard IRPF, and flags for adjacent obligations (Modelo 720 / wealth tax / ITSGF). ' +
+      'Call this only after gathering each required field from the user via natural conversation — never invent numbers. Foreign income / assets are reported but never taxed under Beckham; they drive Modelo 720 and wealth-tax flags only.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        tax_year:                            { type: 'number',  description: 'Tax year the return covers (e.g. 2025 for the return filed in 2026).' },
+        modelo_149_election_year:            { type: 'number',  description: 'Calendar year the user filed the Modelo 149 Beckham election. Counts as year 1 of the 6-year clock.' },
+        spanish_labor_income_eur:            { type: 'number',  description: 'Gross Spanish-source salary for the year, in euros. Sum of all Spanish employers.' },
+        spanish_labor_retentions_eur:        { type: 'number',  description: 'IRPF retentions already withheld by Spanish employers on that salary, in euros.' },
+        spanish_director_fees_eur:           { type: 'number',  description: 'Optional. Spanish-source director / board fees (counted as labor under Beckham).' },
+        spanish_capital_gains_eur:           { type: 'number',  description: 'Optional. NET capital gains from Spanish-located assets (Spanish equities, Spanish real estate). Excludes gains from non-Spanish brokers.' },
+        spanish_savings_income_eur:          { type: 'number',  description: 'Optional. Spanish-source dividends + interest in euros.' },
+        spanish_rental_net_income_eur:       { type: 'number',  description: 'Optional. NET rental income (gross rent − allowed expenses) from Spanish-located property.' },
+        foreign_income_disclosed_eur:        { type: 'number',  description: 'Optional. Total foreign-source income for sanity-checking. NOT taxed under Beckham — informational only.' },
+        foreign_assets_over_50k:             { type: 'string',  enum: ['yes', 'no', 'unknown'], description: 'Does any single category (bank accounts / securities / real estate) of foreign assets exceed €50k? Drives Modelo 720 flag.' },
+        spanish_patrimony_net_eur:           { type: 'number',  description: 'Optional. Net Spanish-located patrimony for wealth-tax + ITSGF flags.' },
+        notes:                               { type: 'string',  description: 'Optional free-text context the LLM may want recorded with the estimate.' },
+      },
+      required: ['tax_year', 'modelo_149_election_year', 'spanish_labor_income_eur', 'spanish_labor_retentions_eur'],
+    },
+  },
+];
+
+// ---------------------------------------------------------------------------
 // Tool registry — integration slug → tool array
 // ---------------------------------------------------------------------------
 
@@ -437,6 +473,12 @@ export function getToolsForIntegrations(integrationIds: string[]): Tool[] {
   for (const tool of PRESENTATION_TOOLS) {
     if (!seen.has(tool.name)) { seen.add(tool.name); tools.push(tool); }
   }
+  // Always-available Sede / AEAT tools. The LLM only calls them when the
+  // active agent's system prompt directs it to — non-Beckham agents won't
+  // reference compute_beckham_151_liability so it never fires for them.
+  for (const tool of AEAT_TOOLS) {
+    if (!seen.has(tool.name)) { seen.add(tool.name); tools.push(tool); }
+  }
   for (const id of integrationIds) {
     for (const tool of TOOLS_BY_INTEGRATION[id] ?? []) {
       if (!seen.has(tool.name)) {
@@ -451,6 +493,12 @@ export function getToolsForIntegrations(integrationIds: string[]): Tool[] {
 // ---------------------------------------------------------------------------
 // Tool executor
 // ---------------------------------------------------------------------------
+
+function toOptNum(v: unknown): number | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
 
 export async function executeTool(
   toolName: string,
@@ -942,6 +990,25 @@ export async function executeTool(
       // the client. We echo back a tiny ack so the agent can reason
       // about whether to emit follow-up cards.
       return { card_emitted: true, type: input.type, title: input.title };
+    }
+
+    // ── AEAT — Beckham Modelo 151 estimator ─────────────────────────────────
+    case 'compute_beckham_151_liability': {
+      const result = await runBeckhamEstimator({
+        taxYear:                       Number(input.tax_year),
+        modelo149ElectionYear:         Number(input.modelo_149_election_year),
+        spanishLaborIncomeEur:         Number(input.spanish_labor_income_eur ?? 0),
+        spanishLaborRetentionsEur:     Number(input.spanish_labor_retentions_eur ?? 0),
+        spanishDirectorFeesEur:        toOptNum(input.spanish_director_fees_eur),
+        spanishCapitalGainsEur:        toOptNum(input.spanish_capital_gains_eur),
+        spanishSavingsIncomeEur:       toOptNum(input.spanish_savings_income_eur),
+        spanishRentalNetIncomeEur:     toOptNum(input.spanish_rental_net_income_eur),
+        foreignIncomeDisclosedEur:     toOptNum(input.foreign_income_disclosed_eur),
+        foreignAssetsOver50k:          (input.foreign_assets_over_50k as any) ?? undefined,
+        spanishPatrimonyNetEur:        toOptNum(input.spanish_patrimony_net_eur),
+        notes:                         typeof input.notes === 'string' ? input.notes : undefined,
+      });
+      return result;
     }
 
     default:
