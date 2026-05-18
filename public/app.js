@@ -6,6 +6,15 @@ let agents = [];        // /api/agent list
 let activeAgent = null; // currently selected agent
 let chatHistory = [];   // [{ role, content }]
 let sending = false;
+/**
+ * Chart cards normally render inside the current chat bubble. The per-agent
+ * dashboard views (Modelo 151 today) set this to 'dashboard' so cards land
+ * in the agent's dedicated dashboard pane instead. handleSend's card-event
+ * handler reads this on every event. Reset on view change.
+ */
+let cardTarget = 'chat';
+/** Beckham-151 dashboard view state. */
+let bk151TaxYear = new Date().getFullYear();
 
 /* ─── Init ───────────────────────────────────────────────────────────────── */
 (async () => {
@@ -182,12 +191,24 @@ async function openAgent(agentId) {
   });
 
   if (agentId === 'email') {
+    cardTarget = 'chat';
     renderEmailAgentView();
   } else if (agentId === 'google_drive') {
+    cardTarget = 'chat';
     renderDocumentChatView();
   } else if (agentId === 'calendar') {
+    cardTarget = 'chat';
     renderCalendarAgentView();
+  } else if (agentId === 'aeat-beckham-151') {
+    cardTarget = 'dashboard';
+    renderBeckham151View();
+    // Always auto-fire: the dashboard refreshes per-open to reflect any
+    // new Holded ingestion that ran since last view. Re-use of cached
+    // results is delegated to the server-side conversation/history layer.
+    fireBeckham151Refresh();
+    return;
   } else {
+    cardTarget = 'chat';
     renderChatView();
     // Restore the saved conversation BEFORE firing the auto-brief. The
     // user reopening an agent expects to see their prior chat — not
@@ -1213,6 +1234,112 @@ async function sendDraft() {
 }
 
 /* ─── Standard chat view ─────────────────────────────────────────────────── */
+/* ─── Beckham · Modelo 151 — bespoke dashboard view ──────────────────────── */
+//
+// The agent runs Haiku on open. Haiku calls enrich_beckham_151_from_holded
+// for the selected tax year, emits the chartManifest as a sequence of
+// chart-tool calls (intercepted by the card handler and routed into the
+// dashboard grid below the header), and surfaces anomalies as a final
+// chat bubble. Chat below the grid handles follow-ups ("what if my salary
+// were €X", "compute now with M149 election 2024", etc.).
+
+function renderBeckham151View() {
+  const main = document.getElementById('main-area');
+  const years = beckham151YearOptions();
+  main.innerHTML = `
+    <div class="bk151-view">
+      <div class="bk151-header">
+        <div class="bk151-title">
+          <span class="bk151-title-icon">${esc(activeAgent.icon)}</span>
+          <div>
+            <div class="bk151-title-name">${esc(activeAgent.name)}</div>
+            <div class="bk151-title-hint">${esc(activeAgent.hint || '')}</div>
+          </div>
+        </div>
+        <div class="bk151-controls">
+          <label class="bk151-year">
+            <span>Tax year</span>
+            <select id="bk151-year-select">
+              ${years.map(y => `<option value="${y}" ${y === bk151TaxYear ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </label>
+          <button class="bk151-refresh" id="bk151-refresh-btn" title="Re-run the bridge against Holded">↻ Refresh</button>
+        </div>
+      </div>
+
+      <div class="bk151-dashboard" id="bk151-dashboard">
+        <div class="bk151-dashboard-empty" id="bk151-dashboard-empty">Loading dashboard…</div>
+        <div class="bk151-dashboard-grid" id="bk151-dashboard-grid"></div>
+      </div>
+
+      <div class="bk151-chat">
+        <div class="bk151-chat-header">Ask the agent — adjust inputs, compute liability, run what-ifs</div>
+        <div class="chat-messages" id="chat-messages"></div>
+        <div class="chat-input-area">
+          <div class="chat-input-row">
+            <textarea class="chat-textarea" id="chat-input" rows="1"
+              placeholder="Adjust an input, run a what-if, or ask about Beckham…"></textarea>
+            <button class="btn-send" id="btn-send" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  wireChatInput();
+
+  const yearSelect = document.getElementById('bk151-year-select');
+  if (yearSelect) {
+    yearSelect.addEventListener('change', () => {
+      const y = parseInt(yearSelect.value, 10);
+      if (Number.isFinite(y) && y !== bk151TaxYear) {
+        bk151TaxYear = y;
+        fireBeckham151Refresh();
+      }
+    });
+  }
+  const refreshBtn = document.getElementById('bk151-refresh-btn');
+  if (refreshBtn) refreshBtn.addEventListener('click', () => fireBeckham151Refresh());
+}
+
+function beckham151YearOptions() {
+  const now = new Date().getFullYear();
+  // Current + previous two years (covers in-progress year + already-filed years)
+  return [now, now - 1, now - 2];
+}
+
+function fireBeckham151Refresh() {
+  // Reset the dashboard grid; Haiku is about to repopulate it.
+  const grid    = document.getElementById('bk151-dashboard-grid');
+  const empty   = document.getElementById('bk151-dashboard-empty');
+  if (grid)  grid.innerHTML = '';
+  if (empty) empty.style.display = 'block';
+  // Fire the auto-brief — Haiku reads the system prompt and the explicit
+  // instruction below to call the bridge for this year + emit all charts.
+  const brief =
+    `Refresh the Modelo 151 dashboard for tax year ${bk151TaxYear}. ` +
+    `Call enrich_beckham_151_from_holded with tax_year=${bk151TaxYear} ` +
+    `and modelo_149_election_year=${bk151TaxYear - 1} (placeholder — ask user later). ` +
+    `Then call the chart tool once per item in chartManifest, in order. ` +
+    `After all 6 charts, post a short markdown bullet list of anomalies (if any). ` +
+    `Do NOT compute liability yet — wait for the user to confirm inputs in chat.`;
+  handleSend(brief, true);
+  // Hide the loading state after first card arrives — handled inside the
+  // card handler implicitly (cells are appended; if grid has children we
+  // hide the empty state).
+  const observer = new MutationObserver(() => {
+    if (grid && grid.children.length > 0 && empty) {
+      empty.style.display = 'none';
+      observer.disconnect();
+    }
+  });
+  if (grid) observer.observe(grid, { childList: true });
+}
+
 function renderChatView() {
   const main = document.getElementById('main-area');
   main.innerHTML = `
@@ -1344,16 +1471,26 @@ async function handleSend(text, hidden = false) {
           scrollChat();
 
         } else if (event.type === 'card') {
-          // Chart card from the agent's chart-tool call — render Chart.js
-          // inline inside the current agent bubble. If text hasn't
-          // started yet (agent emitted card BEFORE any text), we still
-          // create the bubble so the card lands somewhere visible.
-          if (!agentBubble) {
-            removeEl(typingId);
-            agentBubble = appendMsgStreaming();
+          // Chart card routing: dashboard views (Beckham 151 today) take
+          // their cards out of the chat scrollback entirely so the user
+          // sees a stable layout of KPIs and charts rather than an
+          // ever-scrolling stream. Other agents keep the inline pattern.
+          if (cardTarget === 'dashboard') {
+            const grid = document.getElementById('bk151-dashboard-grid');
+            if (grid) {
+              const wrap = document.createElement('div');
+              wrap.className = 'bk151-dashboard-cell';
+              grid.appendChild(wrap);
+              renderChartCard(wrap, event.card);
+            }
+          } else {
+            if (!agentBubble) {
+              removeEl(typingId);
+              agentBubble = appendMsgStreaming();
+            }
+            renderChartCard(agentBubble, event.card);
+            scrollChat();
           }
-          renderChartCard(agentBubble, event.card);
-          scrollChat();
 
         } else if (event.type === 'done') {
           removeEl(typingId);
