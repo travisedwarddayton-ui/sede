@@ -78,18 +78,93 @@ async function loadDashboard() {
   renderSidebar();
 }
 
+/* Hierarchy state — persisted in localStorage so the user's expand/collapse
+   choices survive a refresh. Key: agentId, value: 1=collapsed, 0=expanded. */
+function isCollapsed(parentId) {
+  try { return localStorage.getItem('sede.collapsed.' + parentId) === '1'; }
+  catch { return false; }
+}
+function setCollapsed(parentId, collapsed) {
+  try { localStorage.setItem('sede.collapsed.' + parentId, collapsed ? '1' : '0'); }
+  catch { /* private mode etc. — fine */ }
+}
+
 function renderSidebar() {
   const list = document.getElementById('agent-list');
   if (agents.length === 0) {
     list.innerHTML = '<div class="agent-list-empty">No agents yet. Connect integrations to unlock agents.</div>';
     return;
   }
-  list.innerHTML = agents.map(a => `
-    <button class="agent-item" data-id="${esc(a.agentId)}">
-      <span class="agent-icon">${esc(a.icon)}</span>
-      <span class="agent-name">${esc(a.name)}</span>
-    </button>
-  `).join('');
+
+  // Partition into parents (no parentAgentId) and children (with one).
+  // Order parents in their natural order from the array; children grouped under each parent.
+  const parents  = agents.filter(a => !a.parentAgentId);
+  const childrenByParent = new Map();
+  for (const a of agents) {
+    if (a.parentAgentId) {
+      if (!childrenByParent.has(a.parentAgentId)) childrenByParent.set(a.parentAgentId, []);
+      childrenByParent.get(a.parentAgentId).push(a);
+    }
+  }
+  // Orphan children (parent missing) get promoted to top-level so they're still reachable.
+  const orphans = agents.filter(a =>
+    a.parentAgentId && !parents.find(p => p.agentId === a.parentAgentId)
+  );
+
+  const html = [];
+  for (const p of parents) {
+    const kids = childrenByParent.get(p.agentId) ?? [];
+    const hasKids = kids.length > 0;
+    const collapsed = hasKids && isCollapsed(p.agentId);
+    html.push(`
+      <div class="agent-group" data-parent="${esc(p.agentId)}">
+        <button class="agent-item agent-parent ${hasKids ? 'has-children' : ''}" data-id="${esc(p.agentId)}">
+          ${hasKids
+            ? `<span class="agent-expand" data-parent-toggle="${esc(p.agentId)}">${collapsed ? '▸' : '▾'}</span>`
+            : `<span class="agent-expand agent-expand-spacer"></span>`}
+          <span class="agent-icon">${esc(p.icon)}</span>
+          <span class="agent-name">${esc(p.name)}</span>
+        </button>
+        ${hasKids ? `
+          <div class="agent-children" ${collapsed ? 'hidden' : ''}>
+            ${kids.map(c => `
+              <button class="agent-item agent-child" data-id="${esc(c.agentId)}">
+                <span class="agent-icon">${esc(c.icon)}</span>
+                <span class="agent-name">${esc(c.name)}</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `);
+  }
+  for (const o of orphans) {
+    html.push(`
+      <button class="agent-item agent-child" data-id="${esc(o.agentId)}">
+        <span class="agent-icon">${esc(o.icon)}</span>
+        <span class="agent-name">${esc(o.name)}</span>
+      </button>
+    `);
+  }
+  list.innerHTML = html.join('');
+
+  // Wire clicks. Order matters — expand toggle stops propagation so the
+  // parent's openAgent doesn't fire when the user clicks the chevron.
+  list.querySelectorAll('[data-parent-toggle]').forEach(el => {
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const parentId = el.dataset.parentToggle;
+      const group = list.querySelector(`.agent-group[data-parent="${parentId}"]`);
+      const kidsEl = group?.querySelector('.agent-children');
+      const nowCollapsed = kidsEl && !kidsEl.hasAttribute('hidden');
+      if (kidsEl) {
+        if (nowCollapsed) kidsEl.setAttribute('hidden', '');
+        else              kidsEl.removeAttribute('hidden');
+      }
+      el.textContent = nowCollapsed ? '▸' : '▾';
+      setCollapsed(parentId, nowCollapsed);
+    });
+  });
   list.querySelectorAll('.agent-item').forEach(el => {
     el.addEventListener('click', () => openAgent(el.dataset.id));
   });

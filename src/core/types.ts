@@ -97,6 +97,14 @@ export interface AgentConfig {
   autoBrief: string | null;
   active: boolean;
   /**
+   * If set, this agent is a workflow sub-agent of another agent. Used by
+   * the sidebar to render hierarchy — parents render bold with an
+   * expand arrow, children indent underneath. Per Travis's directive
+   * 2026-05-18: "under AEAT-Tributaria create sub agents which are the
+   * core workflows". Same shape generalises to DGT / Seg Social / etc.
+   */
+  parentAgentId?: string;
+  /**
    * On the specified agent turn (1-indexed), pass `tool_choice: {type: 'any'}`
    * to the Anthropic API so the model MUST call at least one tool that turn
    * instead of writing text. Used to keep Haiku-tier models on rails for

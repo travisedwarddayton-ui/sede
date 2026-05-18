@@ -297,6 +297,37 @@ html, body { height: 100%; font-family: var(--font); font-size: 14px; }
   line-height: 1.6;
 }
 
+/* ── Hierarchical agent groups ── */
+.agent-group        { margin-bottom: 2px; }
+.agent-parent .agent-name { font-weight: 600; }
+.agent-parent.has-children .agent-name { letter-spacing: .1px; }
+.agent-expand {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-sidebar-muted);
+  transition: color .15s;
+  user-select: none;
+}
+.agent-expand:hover { color: #fff; }
+.agent-expand-spacer { visibility: hidden; }
+.agent-children {
+  margin-left: 12px;
+  padding-left: 6px;
+  border-left: 1px solid #1f1f1f;
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+.agent-children[hidden] { display: none; }
+.agent-child {
+  padding: 6px 10px;
+}
+.agent-child .agent-name { font-size: 12.5px; font-weight: 400; color: #b8b8b8; }
+.agent-child .agent-icon { font-size: 14px; width: 20px; }
+.agent-child:hover .agent-name { color: #eee; }
+.agent-child.active .agent-name { color: #fff; }
+
 .sidebar-footer {
   padding: 12px 8px;
   border-top: 1px solid var(--border-dark);
