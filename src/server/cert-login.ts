@@ -67,11 +67,14 @@ export function attachCertLoginRoutes(app: Express): void {
     const file = (req as any).file as Express.Multer.File | undefined;
     const passphrase = String(req.body?.passphrase ?? '');
 
-    // Force the session cookie out first, so it's already set before we start
-    // streaming the body (otherwise express-session would set it lazily on the
-    // first write, which is fine, but we want the cookie present regardless
-    // of stream success).
-    req.session.touch();
+    // Stamp the session with a non-empty placeholder BEFORE we set any
+    // response header. With saveUninitialized:false an empty session
+    // never produces a Set-Cookie, so without this the SSE response
+    // streams out cookieless, the client redirects to /dashboard.html
+    // sans cookie, and requireAuth bounces them back to /. Storing
+    // certLoginAt forces the session middleware to call store.set()
+    // and emit Set-Cookie with the response headers.
+    (req.session as any).certLoginAt = new Date().toISOString();
     await new Promise<void>((resolve, reject) =>
       req.session.save((err) => (err ? reject(err) : resolve())),
     );
