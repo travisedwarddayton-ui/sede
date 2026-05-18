@@ -91,6 +91,117 @@ html, body { height: 100%; font-family: var(--font); font-size: 14px; }
   margin-bottom: 20px;
 }
 
+/* ── Cert login ── */
+.cert-card { max-width: 460px; text-align: left; }
+.cert-card .login-logo, .cert-card .login-tagline { text-align: center; }
+
+.cert-drop {
+  display: block;
+  border: 1.5px dashed #2f2f2f;
+  border-radius: 12px;
+  padding: 28px 18px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+  margin: 8px 0 18px;
+}
+.cert-drop:hover, .cert-drop.dragging {
+  border-color: var(--accent);
+  background: #14143a;
+}
+.cert-drop-inner { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.cert-drop-icon { font-size: 26px; color: #555; line-height: 1; }
+.cert-drop-text strong { color: #e6e6e6; font-weight: 500; font-size: 14px; display: block; margin-bottom: 4px; }
+.cert-drop-text code { background: #232323; color: #c0c0c0; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.cert-drop-text span#cert-drop-sub { color: #777; font-size: 12px; }
+
+.cert-pw {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.cert-pw span { color: #aaa; font-size: 12px; font-weight: 500; letter-spacing: .3px; }
+.cert-pw input {
+  background: #0e0e0e;
+  border: 1px solid #2a2a2a;
+  border-radius: 8px;
+  color: #eee;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-family: var(--font);
+  outline: none;
+  transition: border-color .15s;
+}
+.cert-pw input:focus { border-color: var(--accent); }
+
+.btn-cert {
+  width: 100%;
+  padding: 12px 20px;
+  border-radius: 10px;
+  border: none;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  transition: opacity .15s, background .15s;
+}
+.btn-cert:hover:not(:disabled) { background: var(--accent-hover); }
+.btn-cert:disabled { opacity: .45; cursor: not-allowed; }
+
+.cert-progress {
+  list-style: none;
+  margin: 20px 0 12px;
+  padding: 14px 0 0;
+  border-top: 1px solid #222;
+}
+.cert-progress li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: start;
+  padding: 6px 0;
+  font-size: 13px;
+}
+.cert-progress li .dot {
+  grid-row: 1 / 3;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #333;
+  border: 1px solid #444;
+  transition: background .2s, border-color .2s;
+}
+.cert-progress li .label { color: #bbb; }
+.cert-progress li .msg   { color: #777; font-size: 12px; min-height: 14px; }
+.cert-progress li.ok       .dot { background: #22c55e; border-color: #14532d; }
+.cert-progress li.ok       .label { color: #e0e0e0; }
+.cert-progress li.warning  .dot { background: #eab308; border-color: #533c0a; }
+.cert-progress li.warning  .label { color: #e0e0e0; }
+.cert-progress li.warning  .msg   { color: #d4ad3a; }
+.cert-progress li.error    .dot { background: #ef4444; border-color: #4c1313; }
+.cert-progress li.error    .label { color: #fca5a5; }
+.cert-progress li.error    .msg   { color: #fca5a5; }
+.cert-progress li.pending  .dot {
+  background: transparent; border-color: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 0   rgba(91,91,214,.45); }
+  50%      { box-shadow: 0 0 0 6px rgba(91,91,214,0);   }
+}
+
+.cert-footnote {
+  margin-top: 18px;
+  color: #555;
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
 /* ── Dashboard layout ── */
 .app {
   display: flex;

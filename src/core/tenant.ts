@@ -87,7 +87,7 @@ export async function createTenant(params: {
   personId: string;
   name: string;
   primaryEmail: string;
-  provider: 'google' | 'microsoft';
+  provider: 'cert' | 'google' | 'microsoft';
 }): Promise<Person> {
   const tenantId = uuidv4();
   const now = new Date();
@@ -129,7 +129,7 @@ export async function getOrCreateTenant(params: {
   personId: string;
   name: string;
   primaryEmail: string;
-  provider: 'google' | 'microsoft';
+  provider: 'cert' | 'google' | 'microsoft';
 }): Promise<Person> {
   const existing = await getTenantByPersonId(params.personId);
   if (existing) return existing;

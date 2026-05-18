@@ -2,10 +2,10 @@ export type OnboardingStatus = 'new' | 'org_setup' | 'integrating' | 'active';
 
 export interface Person {
   tenantId: string;        // UUID — PK, = FalkorDB db suffix
-  personId: string;        // OAuth sub (Google/MS user ID)
+  personId: string;        // For provider='cert': Spanish NIF. For legacy 'google'/'microsoft': OAuth sub.
   name: string;
   primaryEmail: string;
-  provider: 'google' | 'microsoft';
+  provider: 'cert' | 'google' | 'microsoft';
   onboardingStatus: OnboardingStatus;
   connectedIntegrations: string[];  // integration IDs
   orgName: string;
@@ -115,8 +115,10 @@ export interface PersonSession {
   tenantId: string;
   personId: string;
   name: string;
-  email: string;
-  picture?: string;
+  email: string;        // For cert-auth users this is `${nif}@sede.local` — not a real address.
+  picture?: string;     // legacy (OAuth providers); cert-auth sets nothing here.
+  nif?: string;         // Spanish tax ID — present for cert-auth users.
+  certSerial?: string;  // Active cert's serial number — present for cert-auth users.
 }
 
 export type IntegrationCategory =

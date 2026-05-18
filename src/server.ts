@@ -50,16 +50,14 @@ import { turbotaxExtractor } from './core/agentic-login/turbotax.js';
 
 import { ensureIndexes, getSystemMongoUri } from './core/db/mongo.js';
 import {
-  getGoogleAuthUrl,
   handleGoogleCallback,
   getGoogleAddInboxAuthUrl,
   getGoogleReconnectAuthUrl,
   getGoogleServiceAuthUrl,
   isGoogleServiceIntegration,
-  getMicrosoftAuthUrl,
-  handleMicrosoftCallback,
   AddressConflictError,
 } from './core/auth.js';
+import { attachCertLoginRoutes } from './server/cert-login.js';
 import { getCredentialSchema, getGenericApiKeySchema, getCredentialFields } from './integrations/credential-schemas.js';
 import { saveCredentials, loadCredentials, deleteCredentials } from './core/integration-credentials.js';
 import { INTEGRATION_CATALOG } from './integrations/registry.js';
@@ -206,17 +204,14 @@ app.use(
 // ---------------------------------------------------------------------------
 // Auth routes
 // ---------------------------------------------------------------------------
-
-// Google
-app.get('/auth/google', (_req, res) => {
-  try {
-    const url = getGoogleAuthUrl();
-    res.redirect(url);
-  } catch (err: any) {
-    console.error('[auth/google]', err.message);
-    res.status(500).send('OAuth configuration error');
-  }
-});
+//
+// Sede sign-in is cert-only: see `attachCertLoginRoutes(app)` below for
+// POST /auth/cert. The Google/Microsoft user-login flows have been removed.
+//
+// Google routes that REMAIN here cover post-cert-login integration OAuth
+// (add Gmail inbox, reconnect Gmail, add Calendar/Drive scopes). They
+// require an existing cert session — guarded by handleGoogleCallback's
+// state/pendingOAuth validation, which throws on signin mode.
 
 app.get('/auth/google/callback', async (req, res) => {
   const { code, state, error } = req.query as Record<string, string>;
@@ -229,9 +224,11 @@ app.get('/auth/google/callback', async (req, res) => {
   try {
     const result = await handleGoogleCallback(code, state, req.session);
 
+    // signin is gone — handleGoogleCallback now throws on this branch. The
+    // case is left here as a defensive bail-out in case future refactors
+    // accidentally re-enable it.
     if (result.mode === 'signin') {
-      req.session.user = result.session;
-      return res.redirect('/dashboard.html');
+      return res.redirect('/?error=signin_disabled');
     }
 
     // add-google-service: OAuth scope upgrade just succeeded for
@@ -294,34 +291,10 @@ app.get('/auth/google/callback', async (req, res) => {
   }
 });
 
-// Microsoft
-app.get('/auth/microsoft', (_req, res) => {
-  try {
-    const url = getMicrosoftAuthUrl();
-    res.redirect(url);
-  } catch (err: any) {
-    console.error('[auth/microsoft]', err.message);
-    res.status(500).send('OAuth configuration error');
-  }
-});
-
-app.get('/auth/microsoft/callback', async (req, res) => {
-  const { code, error } = req.query as Record<string, string>;
-
-  if (error || !code) {
-    console.warn('[auth/microsoft/callback] OAuth error:', error);
-    return res.redirect('/?error=oauth_denied');
-  }
-
-  try {
-    const user = await handleMicrosoftCallback(code);
-    req.session.user = user;
-    res.redirect('/dashboard.html');
-  } catch (err: any) {
-    console.error('[auth/microsoft/callback]', err.message);
-    res.redirect('/?error=oauth_failed');
-  }
-});
+// Microsoft user-login removed — Sede authenticates with Spanish digital
+// certificates only. The Outlook integration (src/agents/outlook) is no
+// longer reachable via OAuth; reintroduce a /auth/outlook/connect flow if
+// Outlook becomes a target market.
 
 // Logout
 app.get('/auth/logout', (req, res) => {
@@ -423,10 +396,14 @@ app.get('/api/integrations/:id/auth', requireAuthApi, async (req, res) => {
     // guard.
     let authUrl: string;
     if (id === 'gmail') {
-      authUrl = getGoogleAuthUrl();
+      // Post-cert-login Gmail-connect: use the add-inbox flow rather than
+      // the signin URL (signin no longer exists in Sede).
+      authUrl = getGoogleAddInboxAuthUrl(req.session);
     } else if (id === 'outlook') {
-      if (meta.authType !== 'oauth2') return res.status(400).json({ error: `Integration ${id} does not use OAuth` });
-      authUrl = getMicrosoftAuthUrl();
+      // Outlook is no longer reachable via OAuth — the user-login that
+      // bootstrapped Outlook accounts was removed. A standalone
+      // add-outlook-inbox flow has not been wired up.
+      return res.status(501).json({ error: 'Outlook connect is not yet available in cert-only Sede' });
     } else if (isGoogleServiceIntegration(id)) {
       authUrl = await getGoogleServiceAuthUrl(req.session, id);
     } else if (meta.authType !== 'oauth2') {
@@ -561,6 +538,12 @@ app.delete('/api/integrations/holded/cert', requireAuthApi, async (req, res) => 
 // agent script extracts the API key on success. Routes/WS bridge live in
 // server/remote-browser.ts; the boot wires the WebSocketServer at the end
 // of this file.
+// Cert-login: POST /auth/cert (multipart upload + SSE progress stream),
+// GET /auth/cert/status, POST /auth/cert/logout. The graph (parse → verify
+// → identity → validity → OCSP → sede-ping → KMS-seal → session) lives in
+// src/core/cert-login/graph.ts.
+attachCertLoginRoutes(app);
+
 attachRemoteBrowserRoutes(app);
 
 // Document Chat (Drive): three-pane file viewer + chat-with-open-files.

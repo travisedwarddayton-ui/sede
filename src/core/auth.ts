@@ -151,10 +151,9 @@ function buildGoogleAuthUrl(
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }
 
-/** Public entry — signin flow (landing page "Sign in with Google"). */
-export function getGoogleAuthUrl(state?: string): string {
-  return buildGoogleAuthUrl(state);
-}
+// Google "Sign in" entry removed. Sede authenticates with Spanish digital
+// certificates only — see src/core/cert-login/graph.ts. Gmail / Calendar /
+// Drive remain reachable as POST-login *integrations* via the helpers below.
 
 /** Begin an "add another Gmail inbox" flow. Stores intent in session.
  *
@@ -263,6 +262,9 @@ export async function getGoogleServiceAuthUrl(
 }
 
 export type GoogleCallbackResult =
+  // signin is preserved in the union for backward-compat with existing
+  // route handlers that switch on .mode — handleGoogleCallback now throws
+  // on this mode rather than returning it.
   | { mode: 'signin';             session: PersonSession }
   | { mode: 'add-inbox';          accountId: string; address: string }
   | { mode: 'reconnect';          accountId: string; address: string }
@@ -276,62 +278,36 @@ export async function handleGoogleCallback(
   const state = decodeState(rawState);
   const pending = session.pendingOAuth;
 
-  // Signin: state is empty OR session has no pendingOAuth
-  const isSignin =
+  // Sede no longer accepts Google as a sign-in provider. Reject anything
+  // that arrives without a valid pendingOAuth (which is set only by the
+  // post-login add-inbox / reconnect / add-google-service helpers above).
+  if (
     !state || state.mode === 'signin' ||
-    !pending || pending.provider !== 'google' || pending.mode === 'signin';
+    !pending || pending.provider !== 'google' || pending.mode === 'signin'
+  ) {
+    session.pendingOAuth = undefined;
+    throw new Error('Google sign-in is disabled. Sign in with your digital certificate.');
+  }
 
   const tokens = await exchangeGoogleCode(code);
   const user = await fetchGoogleUserInfo(tokens.access_token);
 
-  // Validate state / pendingOAuth for non-signin flows
-  if (!isSignin) {
-    if (!pending) throw new Error('OAuth state expired or missing');
-    if (pending.expiresAt < Date.now()) {
-      session.pendingOAuth = undefined;
-      throw new Error('OAuth state expired');
-    }
-    if (!state || state.nonce !== pending.nonce) {
-      session.pendingOAuth = undefined;
-      throw new Error('OAuth state nonce mismatch');
-    }
-    if (!session.user || session.user.tenantId !== pending.tenantId) {
-      session.pendingOAuth = undefined;
-      throw new Error('OAuth state tenant mismatch');
-    }
+  // Validate state / pendingOAuth
+  if (pending.expiresAt < Date.now()) {
+    session.pendingOAuth = undefined;
+    throw new Error('OAuth state expired');
+  }
+  if (state.nonce !== pending.nonce) {
+    session.pendingOAuth = undefined;
+    throw new Error('OAuth state nonce mismatch');
+  }
+  if (!session.user || session.user.tenantId !== pending.tenantId) {
+    session.pendingOAuth = undefined;
+    throw new Error('OAuth state tenant mismatch');
   }
 
   // Consume the pending record regardless of outcome
   session.pendingOAuth = undefined;
-
-  if (isSignin) {
-    const tenant = await getOrCreateTenant({
-      personId:     `google:${user.sub}`,
-      name:         user.name,
-      primaryEmail: user.email,
-      provider:     'google',
-    });
-
-    // Attach the primary Gmail inbox. Don't 409 on the sign-in identity —
-    // this is the user's own account, by definition.
-    await attachGmailAccount(tenant.tenantId, user.email, tokens, { exclusive: false });
-
-    if (tenant.onboardingStatus === 'active') {
-      const updated = await getTenant(tenant.tenantId);
-      if (updated) provisionAgents(updated).catch(() => {});
-    }
-
-    return {
-      mode:    'signin',
-      session: {
-        tenantId:  tenant.tenantId,
-        personId:  tenant.personId,
-        name:      tenant.name,
-        email:     tenant.primaryEmail,
-        picture:   user.picture,
-      },
-    };
-  }
 
   if (pending!.mode === 'add-inbox') {
     const accountId = await attachGmailAccount(pending!.tenantId!, user.email, tokens, { exclusive: true });
@@ -494,167 +470,11 @@ async function attachGmailAccount(
   return accountId;
 }
 
-// ---------------------------------------------------------------------------
-// Microsoft OAuth (sign-in only for now — add-inbox / reconnect come later)
-// ---------------------------------------------------------------------------
-
-const MS_SCOPES = [
-  'openid',
-  'email',
-  'profile',
-  'offline_access',
-  'https://graph.microsoft.com/Mail.Read',
-  'https://graph.microsoft.com/Mail.Send',
-].join(' ');
-
-export function getMicrosoftAuthUrl(state?: string): string {
-  const clientId = process.env.MICROSOFT_CLIENT_ID;
-  const msTenantId = process.env.MICROSOFT_TENANT_ID || 'common';
-  if (!clientId) throw new Error('MICROSOFT_CLIENT_ID is not set');
-
-  const params = new URLSearchParams({
-    client_id:     clientId,
-    redirect_uri:  `${REDIRECT_BASE}/auth/microsoft/callback`,
-    response_type: 'code',
-    scope:         MS_SCOPES,
-    response_mode: 'query',
-  });
-  if (state) params.set('state', state);
-
-  return `https://login.microsoftonline.com/${msTenantId}/oauth2/v2.0/authorize?${params.toString()}`;
-}
-
-export async function handleMicrosoftCallback(code: string): Promise<PersonSession> {
-  const clientId = process.env.MICROSOFT_CLIENT_ID;
-  const clientSecret = process.env.MICROSOFT_CLIENT_SECRET;
-  const msTenantId = process.env.MICROSOFT_TENANT_ID || 'common';
-  if (!clientId || !clientSecret) throw new Error('Microsoft OAuth credentials not configured');
-
-  const tokenRes = await fetch(
-    `https://login.microsoftonline.com/${msTenantId}/oauth2/v2.0/token`,
-    {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body:    new URLSearchParams({
-        code,
-        client_id:     clientId,
-        client_secret: clientSecret,
-        redirect_uri:  `${REDIRECT_BASE}/auth/microsoft/callback`,
-        grant_type:    'authorization_code',
-        scope:         MS_SCOPES,
-      }).toString(),
-    },
-  );
-
-  if (!tokenRes.ok) {
-    const body = await tokenRes.text();
-    throw new Error(`Microsoft token exchange failed: ${body}`);
-  }
-
-  const tokens = (await tokenRes.json()) as {
-    access_token:   string;
-    refresh_token?: string;
-    expires_in:     number;
-  };
-
-  const userRes = await fetch('https://graph.microsoft.com/v1.0/me', {
-    headers: { Authorization: `Bearer ${tokens.access_token}` },
-  });
-  if (!userRes.ok) throw new Error(`Microsoft Graph /me failed: ${userRes.status}`);
-
-  const user = (await userRes.json()) as {
-    id:                 string;
-    displayName:        string;
-    mail?:              string;
-    userPrincipalName?: string;
-  };
-
-  const email = user.mail || user.userPrincipalName || '';
-
-  const tenant = await getOrCreateTenant({
-    personId:     `microsoft:${user.id}`,
-    name:         user.displayName,
-    primaryEmail: email,
-    provider:     'microsoft',
-  });
-
-  await attachOutlookAccount(tenant.tenantId, email, tokens);
-
-  if (tenant.onboardingStatus === 'active') {
-    const updated = await getTenant(tenant.tenantId);
-    if (updated) provisionAgents(updated).catch(() => {});
-  }
-
-  return {
-    tenantId:  tenant.tenantId,
-    personId:  tenant.personId,
-    name:      tenant.name,
-    email:     tenant.primaryEmail,
-  };
-}
-
-async function attachOutlookAccount(
-  tenantId: string,
-  email: string,
-  tokens: { access_token: string; refresh_token?: string; expires_in: number },
-): Promise<string> {
-  const address = email.toLowerCase();
-
-  const accountsCol = await emailAccountsCol(tenantId);
-  const existing = await accountsCol.findOne({ address });
-  const accountId = existing?.accountId ?? uuidv4();
-
-  await accountsCol.updateOne(
-    { address },
-    {
-      $set: {
-        tenantId,
-        accountId,
-        address,
-        provider:    'outlook',
-        isConnected: true,
-        connectedAt: new Date(),
-      },
-      $setOnInsert: { lastSyncAt: null },
-      $unset: { needsReauth: '', reauthReason: '' },
-    },
-    { upsert: true },
-  );
-
-  const tokensCol = await oauthTokensCol(tenantId);
-  const tokenUpdate: Record<string, any> = {
-    tenantId,
-    accountId,
-    provider:    'outlook',
-    accessToken: encryptToken(tokens.access_token),
-    expiryDate:  Date.now() + tokens.expires_in * 1000,
-    updatedAt:   new Date(),
-  };
-  if (tokens.refresh_token) {
-    tokenUpdate.refreshToken = encryptToken(tokens.refresh_token);
-  }
-  const setOnInsert = tokens.refresh_token ? {} : { refreshToken: '' };
-  await tokensCol.updateOne(
-    { accountId },
-    { $set: tokenUpdate, $setOnInsert: setOnInsert },
-    { upsert: true },
-  );
-
-  try {
-    await registerAddress(address, tenantId, accountId, 'outlook');
-  } catch (err: any) {
-    console.warn(`[auth] Registry conflict for ${address} (outlook signin, ignoring): ${err.message}`);
-  }
-
-  await connectIntegration(tenantId, 'outlook', {});
-  await addConnectedIntegration(tenantId, 'outlook');
-  await clearAccountNeedsReauth(tenantId, accountId);
-
-  syncIntegrationBackground(tenantId, 'outlook', accountId);
-
-  console.log(`[auth] Outlook inbox attached: tenant=${tenantId} address=${address}`);
-  return accountId;
-}
+// Microsoft user-login (getMicrosoftAuthUrl + handleMicrosoftCallback +
+// attachOutlookAccount + MS_SCOPES) was removed when Sede switched to
+// cert-only auth. Outlook is no longer reachable as an integration through
+// this codebase; the agent code under src/agents/outlook remains in place
+// for when a post-cert-login Outlook-add flow is built.
 
 // ---------------------------------------------------------------------------
 // OAuth state encoding — compact: "<mode>:<nonce>"
