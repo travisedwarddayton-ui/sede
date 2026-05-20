@@ -111,6 +111,20 @@ import {
 import { getOnboardingState, saveOrgSetup, markComplete } from './onboarding/store.js';
 import { getAgentList, getAgentConfig } from './agents/registry.js';
 import { runAgentStream } from './agents/loop.js';
+import { runAgentStreamOpenAI } from './agents/openai-compatible-loop.js';
+
+/**
+ * Pick the agent runtime based on agentConfig.model. Anything that looks
+ * like a Claude model goes to the Anthropic loop; 'qwen' / 'local:*' /
+ * anything that starts with 'gpt' or 'llama' (future) routes through the
+ * OpenAI-compatible loop pointed at SEDE_VLLM_URL. This is the central
+ * dispatch so we don't have to touch every call site.
+ */
+function dispatchAgentStream(model: string | undefined) {
+  const m = (model ?? '').toLowerCase();
+  if (m.startsWith('claude-') || m === '' || m === 'anthropic') return runAgentStream;
+  return runAgentStreamOpenAI;
+}
 import { getToolsForIntegrations } from './agents/tools.js';
 import { discoverTenantMcpTools } from './agents/mcp-tools.js';
 import { provisionAgents } from './agents/provisioner.js';
@@ -1313,7 +1327,8 @@ app.post('/api/chat', requireAuthApi, async (req, res) => {
       send(event);
     };
 
-    await runAgentStream(augmentedAgentConfig, tools, message, rawHistory, tenantId, personId, sendAndCapture);
+    const runLoop = dispatchAgentStream(augmentedAgentConfig.model);
+    await runLoop(augmentedAgentConfig, tools, message, rawHistory, tenantId, personId, sendAndCapture);
 
     // ── Persist the turn pair AFTER stream completes. Errors here are
     //    non-fatal: the user already saw the reply; we log + continue.
@@ -1374,7 +1389,104 @@ app.delete('/api/agents/:agentId/history', requireAuthApi, async (req, res) => {
 // ---------------------------------------------------------------------------
 
 app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', product: 'contra', version: '0.1.0' });
+  res.json({ status: 'ok', product: 'sede', version: '0.1.0' });
+});
+
+app.get('/api/health/tax-kb', async (_req, res) => {
+  // Probes the Spain Tax KB FalkorDB + vLLM endpoints. Returns the
+  // schema summary when reachable so the dashboard / AEAT agents can
+  // sanity-check that the rules graph is what they expect.
+  const { taxKbHealth } = await import('./core/tax-kb/client.js');
+  res.json(await taxKbHealth());
+});
+
+// ---------------------------------------------------------------------------
+// Consolidated user profile — single doc the dashboard reads to know
+// everything Sede knows about this tenant. Updated by every LangGraph's
+// persist_to_profile node, refreshed end-to-end on every cert login.
+// ---------------------------------------------------------------------------
+app.get('/api/profile', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) {
+      res.status(401).json({ error: 'no tenant' });
+      return;
+    }
+    const { getProfile } = await import('./core/profile/profile.js');
+    const profile = await getProfile(user.tenantId);
+    if (!profile) {
+      res.json({ tenantId: user.tenantId, empty: true, message: 'Profile not seeded yet — first cert login fires the refresh.' });
+      return;
+    }
+    res.json(profile);
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
+app.post('/api/aeat/download', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) {
+      res.status(401).json({ error: 'no tenant' });
+      return;
+    }
+    const { runAeatDownload } = await import('./agents/aeat/download/graph.js');
+    const result = await runAeatDownload({ tenantId: user.tenantId as any });
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
+app.post('/api/profile/refresh', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) {
+      res.status(401).json({ error: 'no tenant' });
+      return;
+    }
+    const { runFullProfileRefresh } = await import('./core/profile/refresh.js');
+    // Fire-and-forget; client polls /api/profile for updated dimensions.
+    runFullProfileRefresh(user.tenantId).catch((err: any) => {
+      console.warn(`[api/profile/refresh] background failure: ${String(err?.message ?? err)}`);
+    });
+    res.json({ ok: true, refreshing: true });
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AEAT Calendario — read-only payload for the front-end calendar view.
+// Runs the engineered LangGraph against the active tenant, persists to the
+// per-tenant FalkorDB graph, returns items + chartManifest + calendarPayload.
+// ---------------------------------------------------------------------------
+app.get('/api/aeat/calendar', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) {
+      res.status(401).json({ error: 'no tenant' });
+      return;
+    }
+    const year = req.query.year ? parseInt(String(req.query.year), 10) : new Date().getFullYear();
+    const { runCalendario } = await import('./agents/aeat/calendario/graph.js');
+    const { personsCol } = await import('./core/db/mongo.js');
+    const col = await personsCol();
+    const tenant = await col.findOne(
+      { tenantId: user.tenantId },
+      { projection: { _id: 0, certIdentity: 1, connectedIntegrations: 1 } },
+    );
+    const result = await runCalendario({
+      tenantId: user.tenantId as any,
+      year: Number.isFinite(year) ? year : new Date().getFullYear(),
+      cert: tenant?.certIdentity ?? undefined,
+      connectedIntegrations: tenant?.connectedIntegrations ?? [],
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1485,6 +1597,13 @@ async function start() {
   try {
     await ensureIndexes();
     await ensureAllTenantsInitialized();
+    // Consolidated user-profile collection — one doc per tenant, indexed.
+    try {
+      const { initUserProfiles } = await import('./core/profile/profile.js');
+      await initUserProfiles();
+    } catch (err: any) {
+      console.warn(`[boot] user_profiles init failed: ${String(err?.message ?? err)}`);
+    }
     await bootstrapAllTenantWorkers(personsCol);
     // Browser source selection. local-cdp connects to the user's real,
     // locally-running Chrome (via --remote-debugging-port=9222 on the host),

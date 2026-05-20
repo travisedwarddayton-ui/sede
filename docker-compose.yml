@@ -24,6 +24,17 @@ services:
       SEDE_KMS_LOCATION: ${SEDE_KMS_LOCATION:-europe-southwest1}
       SEDE_KMS_KEYRING:  ${SEDE_KMS_KEYRING:-}
       SEDE_KMS_KEY:      ${SEDE_KMS_KEY:-}
+      # Spain Tax Knowledgebase — FalkorDB + vLLM on the lab box. Unreachable
+      # = fail-closed; AEAT agents fall back to general knowledge.
+      SEDE_TAX_KB_URL:            ${SEDE_TAX_KB_URL:-}
+      SEDE_TAX_KB_DEFAULT_GRAPH:  ${SEDE_TAX_KB_DEFAULT_GRAPH:-spain_tax_corpus}
+      SEDE_VLLM_URL:              ${SEDE_VLLM_URL:-}
+      SEDE_VLLM_MODEL:            ${SEDE_VLLM_MODEL:-qwen}
+      SEDE_VLLM_API_KEY:          ${SEDE_VLLM_API_KEY:-sede-internal}
+      # AEAT cert-auth download driver — fail-closed by default. Flip to 'true'
+      # once you've validated the mTLS handshake works against sede.agenciatributaria.gob.es
+      # with your cert. Until then the per-login refresh skips the AEAT step cleanly.
+      SEDE_AEAT_DRIVER_ENABLED:   ${SEDE_AEAT_DRIVER_ENABLED:-false}
       # @google-cloud/kms picks up credentials from this file path. We mount
       # the host's gcloud ADC so the container talks to GCP as the developer.
       # Replace with a Workload Identity SA mount for production.

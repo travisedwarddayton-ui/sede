@@ -313,13 +313,25 @@ async function persist(s: LoginState): Promise<Update> {
 
   // On cert renewal (existing user), refresh the Person's display name to
   // match the new cert in case the user's official name was updated.
-  if (existing) {
-    const persons = await personsCol();
-    await persons.updateOne(
-      { tenantId },
-      { $set: { name: id.fullName, primaryEmail: placeholderEmail, updatedAt: now } },
-    );
-  }
+  // In both cases (new + renewal), stamp certIdentity so the eligibility
+  // dashboard can read issuer / validity without a fresh upload.
+  const persons = await personsCol();
+  await persons.updateOne(
+    { tenantId },
+    {
+      $set: {
+        ...(existing ? { name: id.fullName, primaryEmail: placeholderEmail } : {}),
+        certIdentity: {
+          fullName:   id.fullName,
+          issuerCN:   id.issuerCN,
+          notBefore:  id.notBefore,
+          notAfter:   id.notAfter,
+          certSerial: id.certSerial,
+        },
+        updatedAt: now,
+      },
+    },
+  );
 
   // Cert-auth tenants skip the corporate "org name + industry" wizard —
   // the cert IS the verified identity; for autónomos / personal users that
@@ -334,6 +346,40 @@ async function persist(s: LoginState): Promise<Update> {
   } catch (err: any) {
     // Non-fatal: dashboard will still load; agents will be empty until next login.
     console.warn(`[cert-login/persist] provisioning skipped: ${String(err?.message ?? err)}`);
+  }
+
+  // Seed the consolidated profile doc — identity dimension. The other
+  // dimensions (fiscal / sources) get populated by the per-system download
+  // + inference LangGraphs that fire next.
+  try {
+    const { updateProfileSection } = await import('../profile/profile.js');
+    await updateProfileSection(tenantId, 'identity', {
+      nif:           id.nif,
+      fullName:      id.fullName,
+      primaryEmail:  placeholderEmail,
+      certIdentity: {
+        issuerCN:    id.issuerCN,
+        notBefore:   id.notBefore,
+        notAfter:    id.notAfter,
+        certSerial:  id.certSerial,
+      },
+    });
+  } catch (err: any) {
+    console.warn(`[cert-login/persist] profile.identity skipped: ${String(err?.message ?? err)}`);
+  }
+
+  // Fire the per-login profile refresh in the background. Visas / fiscal
+  // addresses / regimes change — every login re-runs every inference
+  // LangGraph against the current data, plus (when drivers exist) the
+  // cert-auth download graphs. Fire-and-forget so login latency stays low;
+  // the dashboard subscribes to the same profile doc via /api/profile.
+  try {
+    const { runFullProfileRefresh } = await import('../profile/refresh.js');
+    runFullProfileRefresh(tenantId).catch((err: any) => {
+      console.warn(`[cert-login/persist] background profile refresh failed: ${String(err?.message ?? err)}`);
+    });
+  } catch (err: any) {
+    console.warn(`[cert-login/persist] profile refresh trigger skipped: ${String(err?.message ?? err)}`);
   }
 
   return {

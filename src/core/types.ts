@@ -10,6 +10,18 @@ export interface Person {
   connectedIntegrations: string[];  // integration IDs
   orgName: string;
   industry: string;
+  /**
+   * Cert identity captured at login — present for provider='cert'. Persisted
+   * so the eligibility dashboard can render issuer / validity without a fresh
+   * cert upload. NIF lives on `personId`; this just adds the metadata.
+   */
+  certIdentity?: {
+    fullName?:   string;
+    issuerCN?:   string;
+    notBefore?:  Date;
+    notAfter?:   Date;
+    certSerial?: string;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -96,6 +108,13 @@ export interface AgentConfig {
   toolIds: string[];
   autoBrief: string | null;
   active: boolean;
+  /**
+   * Sidebar sort priority. Lower numbers float to the top. When two agents
+   * share a sortOrder, name asc is the tie-breaker. Default 100.
+   * Sede pins at 1 so it always renders first; everything else stays at
+   * default until explicitly reordered.
+   */
+  sortOrder?: number;
   /**
    * If set, this agent is a workflow sub-agent of another agent. Used by
    * the sidebar to render hierarchy — parents render bold with an

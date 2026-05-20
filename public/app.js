@@ -199,14 +199,6 @@ async function openAgent(agentId) {
   } else if (agentId === 'calendar') {
     cardTarget = 'chat';
     renderCalendarAgentView();
-  } else if (agentId === 'aeat-beckham-151') {
-    cardTarget = 'dashboard';
-    renderBeckham151View();
-    // Always auto-fire: the dashboard refreshes per-open to reflect any
-    // new Holded ingestion that ran since last view. Re-use of cached
-    // results is delegated to the server-side conversation/history layer.
-    fireBeckham151Refresh();
-    return;
   } else {
     cardTarget = 'chat';
     renderChatView();
@@ -1340,6 +1332,352 @@ function fireBeckham151Refresh() {
   if (grid) observer.observe(grid, { childList: true });
 }
 
+/* ─── Beckham · eligibility — dashboard view (mirrors bk151) ─────────────── */
+//
+// Same canvas shape as bk151: header + sticky year selector + dashboard grid
+// + thin chat trail for the agent's single-sentence follow-up question. The
+// agent calls check_beckham_eligibility, emits the chartManifest via the
+// chart tool, then asks at most one question per turn. save_beckham_profile
+// persists answers, the next refresh picks them up.
+
+let bkEligTaxYear = new Date().getFullYear();
+
+function renderBeckhamEligibilityView() {
+  const main = document.getElementById('main-area');
+  const years = beckham151YearOptions();
+  main.innerHTML = `
+    <div class="bk151-view">
+      <div class="bk151-header">
+        <div class="bk151-title">
+          <span class="bk151-title-icon">${esc(activeAgent.icon)}</span>
+          <div>
+            <div class="bk151-title-name">${esc(activeAgent.name)}</div>
+            <div class="bk151-title-hint">${esc(activeAgent.hint || '')}</div>
+          </div>
+        </div>
+        <div class="bk151-controls">
+          <label class="bk151-year">
+            <span>Tax year</span>
+            <select id="bk-elig-year-select">
+              ${years.map(y => `<option value="${y}" ${y === bkEligTaxYear ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </label>
+          <button class="bk151-refresh" id="bk-elig-refresh-btn" title="Re-score eligibility">↻ Refresh</button>
+        </div>
+      </div>
+
+      <div class="bk151-canvas" id="bk-elig-canvas">
+        <div class="bk151-canvas-empty" id="bk-elig-canvas-empty">Loading your Beckham eligibility…</div>
+        <div class="bk151-dashboard-grid" id="bk151-dashboard-grid"></div>
+        <div class="chat-messages bk151-chat-trail" id="chat-messages"></div>
+      </div>
+
+      <div class="bk151-input-bar">
+        <div class="chat-input-row">
+          <textarea class="chat-textarea" id="chat-input" rows="1"
+            placeholder="Answer the open gate, or ask a what-if…"></textarea>
+          <button class="btn-send" id="btn-send" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+  wireChatInput();
+
+  const yearSelect = document.getElementById('bk-elig-year-select');
+  if (yearSelect) {
+    yearSelect.addEventListener('change', () => {
+      const y = parseInt(yearSelect.value, 10);
+      if (Number.isFinite(y) && y !== bkEligTaxYear) {
+        bkEligTaxYear = y;
+        fireBeckhamEligibilityRefresh();
+      }
+    });
+  }
+  const refreshBtn = document.getElementById('bk-elig-refresh-btn');
+  if (refreshBtn) refreshBtn.addEventListener('click', () => fireBeckhamEligibilityRefresh());
+}
+
+function fireBeckhamEligibilityRefresh() {
+  const grid  = document.getElementById('bk151-dashboard-grid');
+  const empty = document.getElementById('bk-elig-canvas-empty');
+  const trail = document.getElementById('chat-messages');
+  if (grid)  grid.innerHTML  = '';
+  if (trail) trail.innerHTML = '';
+  if (empty) empty.style.display = 'block';
+  const brief =
+    `Refresh the Beckham eligibility advisory for tax year ${bkEligTaxYear}. ` +
+    `Call check_beckham_eligibility with tax_year=${bkEligTaxYear}. ` +
+    `Emit every entry in chartManifest via the chart tool in order. No text between charts. ` +
+    `After the charts, write ONE short sentence: the verdict headline + the single most important recommended action.`;
+  handleSend(brief, true);
+  const observer = new MutationObserver(() => {
+    if (grid && grid.children.length > 0 && empty) {
+      empty.style.display = 'none';
+      observer.disconnect();
+    }
+  });
+  if (grid) observer.observe(grid, { childList: true });
+}
+
+/* ─── AEAT · Tributaria dashboard — cert-auth 12-card view ───────────────── */
+function renderAeatDashboardView() {
+  const main = document.getElementById('main-area');
+  main.innerHTML = `
+    <div class="bk151-view">
+      <div class="bk151-header">
+        <div class="bk151-title">
+          <span class="bk151-title-icon">${esc(activeAgent.icon)}</span>
+          <div>
+            <div class="bk151-title-name">${esc(activeAgent.name)}</div>
+            <div class="bk151-title-hint">${esc(activeAgent.hint || '')}</div>
+          </div>
+        </div>
+        <div class="bk151-controls">
+          <button class="bk151-refresh" id="aeat-refresh-btn" title="Re-run cert-auth fetch against sede.agenciatributaria.gob.es">↻ Refresh</button>
+        </div>
+      </div>
+
+      <div class="bk151-canvas" id="aeat-canvas">
+        <div class="bk151-canvas-empty" id="aeat-canvas-empty">Connecting to AEAT with your cert…</div>
+        <div class="bk151-dashboard-grid" id="bk151-dashboard-grid"></div>
+        <div class="chat-messages bk151-chat-trail" id="chat-messages"></div>
+      </div>
+
+      <div class="bk151-input-bar">
+        <div class="chat-input-row">
+          <textarea class="chat-textarea" id="chat-input" rows="1"
+            placeholder="Ask about your AEAT status…"></textarea>
+          <button class="btn-send" id="btn-send" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+  wireChatInput();
+  const btn = document.getElementById('aeat-refresh-btn');
+  if (btn) btn.addEventListener('click', () => fireAeatDashboardRefresh());
+}
+
+function fireAeatDashboardRefresh() {
+  const grid  = document.getElementById('bk151-dashboard-grid');
+  const empty = document.getElementById('aeat-canvas-empty');
+  const trail = document.getElementById('chat-messages');
+  if (grid)  grid.innerHTML  = '';
+  if (trail) trail.innerHTML = '';
+  if (empty) empty.style.display = 'block';
+  const brief =
+    `Refresh the unified AEAT dashboard. Call get_unified_aeat_dashboard (no args). ` +
+    `It runs all three pipelines (cert-auth download, Beckham eligibility, Calendario) and returns ONE chartManifest. ` +
+    `Emit every entry via the chart tool in order. No text between charts. ` +
+    `After all charts write ONE short plain-English sentence using the diagnostics object — never quote the prompt back.`;
+  handleSend(brief, true);
+  const observer = new MutationObserver(() => {
+    if (grid && grid.children.length > 0 && empty) {
+      empty.style.display = 'none';
+      observer.disconnect();
+    }
+  });
+  if (grid) observer.observe(grid, { childList: true });
+}
+
+/* ─── AEAT Calendario — real interactive calendar view ───────────────────── */
+//
+// Distinct from the dashboard-card flow: this view fetches the persisted
+// calendario payload directly (engineered LangGraph runs server-side via
+// /api/aeat/calendar) and renders:
+//   1. A real month-grid for the current year with deadlines pinned.
+//   2. A right-pane drawer with the focused item's description +
+//      requirements + KB citations.
+//   3. A chat input at the bottom for RAG questions ("what do I need for
+//      Modelo 303?"), which routes through the standard agent loop and
+//      uses the ask_about_calendar_item tool.
+
+let calYear = new Date().getFullYear();
+let calData = null;
+let calFocusedCode = null;
+
+function renderAeatCalendarioView() {
+  const main = document.getElementById('main-area');
+  const years = [calYear - 1, calYear, calYear + 1];
+  main.innerHTML = `
+    <div class="cal-view">
+      <div class="cal-header">
+        <div class="cal-title">
+          <span class="cal-title-icon">${esc(activeAgent.icon)}</span>
+          <div>
+            <div class="cal-title-name">${esc(activeAgent.name)}</div>
+            <div class="cal-title-hint">${esc(activeAgent.hint || '')}</div>
+          </div>
+        </div>
+        <div class="cal-controls">
+          <label class="cal-year">
+            <span>Year</span>
+            <select id="cal-year-select">
+              ${years.map(y => `<option value="${y}" ${y === calYear ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </label>
+          <button class="cal-refresh" id="cal-refresh-btn" title="Re-run the AEAT Calendario LangGraph">↻ Refresh</button>
+        </div>
+      </div>
+
+      <div class="cal-body">
+        <div class="cal-month-grid" id="cal-month-grid">
+          <div class="cal-loading">Loading your calendar…</div>
+        </div>
+        <aside class="cal-drawer" id="cal-drawer">
+          <div class="cal-drawer-empty">Click an item to see its description, requirements, and corpus citations.</div>
+        </aside>
+      </div>
+
+      <div class="cal-chat" id="cal-chat-messages">
+        <div class="chat-messages" id="chat-messages"></div>
+      </div>
+
+      <div class="cal-input-bar">
+        <div class="chat-input-row">
+          <textarea class="chat-textarea" id="chat-input" rows="1"
+            placeholder="Ask about a modelo (e.g. 'what do I need to file 303?')…"></textarea>
+          <button class="btn-send" id="btn-send" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+  wireChatInput();
+
+  const yearSelect = document.getElementById('cal-year-select');
+  if (yearSelect) yearSelect.addEventListener('change', () => {
+    const y = parseInt(yearSelect.value, 10);
+    if (Number.isFinite(y) && y !== calYear) {
+      calYear = y;
+      fetchAndRenderCalendar();
+    }
+  });
+  const refreshBtn = document.getElementById('cal-refresh-btn');
+  if (refreshBtn) refreshBtn.addEventListener('click', () => fetchAndRenderCalendar());
+
+  fetchAndRenderCalendar();
+}
+
+async function fetchAndRenderCalendar() {
+  const grid = document.getElementById('cal-month-grid');
+  if (grid) grid.innerHTML = `<div class="cal-loading">Loading your calendar…</div>`;
+  try {
+    const resp = await apiFetch(`/api/aeat/calendar?year=${calYear}`);
+    calData = resp;
+    renderCalendarGrid();
+  } catch (err) {
+    if (grid) grid.innerHTML = `<div class="cal-loading">Calendar load failed: ${esc(String(err?.message ?? err))}</div>`;
+  }
+}
+
+function renderCalendarGrid() {
+  const grid = document.getElementById('cal-month-grid');
+  if (!grid || !calData) return;
+
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  // Group calendarPayload by month
+  const byMonth = Array.from({ length: 12 }, () => []);
+  for (const ev of calData.calendarPayload ?? []) {
+    const m = parseInt(ev.date.slice(5, 7), 10);
+    if (m >= 1 && m <= 12) byMonth[m - 1].push(ev);
+  }
+
+  const html = months.map((name, i) => {
+    const events = byMonth[i].sort((a, b) => a.date.localeCompare(b.date));
+    const eventsHtml = events.length === 0
+      ? `<div class="cal-month-empty">—</div>`
+      : events.map(ev => {
+          const past = ev.daysUntil < 0;
+          const soon = ev.daysUntil >= 0 && ev.daysUntil <= 30;
+          const klass = past ? 'cal-event past' : soon ? 'cal-event soon' : 'cal-event';
+          return `<button class="${klass}" data-code="${esc(ev.code)}" title="${esc(ev.title)} — ${ev.date}">
+            <span class="cal-event-day">${ev.date.slice(8, 10)}</span>
+            <span class="cal-event-code">M${esc(ev.code)}</span>
+          </button>`;
+        }).join('');
+    return `<div class="cal-month">
+      <div class="cal-month-name">${name}</div>
+      <div class="cal-month-events">${eventsHtml}</div>
+    </div>`;
+  }).join('');
+  grid.innerHTML = html;
+
+  // Wire item clicks
+  grid.querySelectorAll('.cal-event').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const code = btn.dataset.code;
+      focusCalendarItem(code);
+    });
+  });
+}
+
+function focusCalendarItem(code) {
+  if (!calData) return;
+  calFocusedCode = code;
+  const item = (calData.items ?? []).find(it => it.code === code);
+  const drawer = document.getElementById('cal-drawer');
+  if (!drawer) return;
+  if (!item) {
+    drawer.innerHTML = `<div class="cal-drawer-empty">No persisted item with code ${esc(code)}.</div>`;
+    return;
+  }
+  const citations = (item.kbCitations || []).slice(0, 3).map(c => {
+    const title = (c.properties?.title ?? c.properties?.name ?? c.properties?.ref ?? '(see corpus)').toString();
+    return `<li><strong>${esc(c.label)}</strong> — ${esc(title.slice(0, 120))}</li>`;
+  }).join('');
+  drawer.innerHTML = `
+    <div class="cal-drawer-head">
+      <div class="cal-drawer-code">Modelo ${esc(item.code)}</div>
+      <div class="cal-drawer-title">${esc(item.title)}</div>
+      <div class="cal-drawer-meta">${esc(item.recurrenceLabel)}${item.nextDue ? ` · next ${esc(item.nextDue)} (${item.daysUntilNext} d)` : ''}</div>
+    </div>
+    <div class="cal-drawer-section">
+      <h4>Description</h4>
+      <p>${esc(item.description)}</p>
+    </div>
+    <div class="cal-drawer-section">
+      <h4>What you need to file</h4>
+      <ul>${(item.requirements || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+    </div>
+    <div class="cal-drawer-section">
+      <h4>Why it applies to you</h4>
+      <p>${esc((item.appliesBecause || []).join(', ') || '—')}</p>
+    </div>
+    <div class="cal-drawer-section">
+      <h4>If missed</h4>
+      <p>${esc(item.penaltyNote)}</p>
+    </div>
+    ${citations ? `<div class="cal-drawer-section"><h4>Spain Tax KB</h4><ul>${citations}</ul></div>` : ''}
+    <div class="cal-drawer-section">
+      <button class="cal-ask-btn" id="cal-ask-btn">Ask about this modelo →</button>
+    </div>
+  `;
+  const askBtn = document.getElementById('cal-ask-btn');
+  if (askBtn) {
+    askBtn.addEventListener('click', () => {
+      const input = document.getElementById('chat-input');
+      if (input) {
+        input.value = `Ask about Modelo ${item.code}: `;
+        input.focus();
+      }
+    });
+  }
+}
+
 function renderChatView() {
   const main = document.getElementById('main-area');
   main.innerHTML = `
@@ -1604,6 +1942,21 @@ function renderChartCard(bubble, card) {
       d.textContent = `${up ? '▲' : '▼'} ${fmt(Math.abs(card.delta))}${card.delta_label ? ' ' + card.delta_label : ''}`;
       wrap.appendChild(d);
     }
+  } else if (card.type === 'status_kpi') {
+    // Status card — colored dot + free-text status string. Used by the AEAT
+    // dashboard for fields like "Tax regime: Unknown — connect more sources"
+    // where there's nothing numeric to show. Differentiated from the
+    // numeric KPI so the 32px tabular-nums font doesn't try to render text.
+    const row = document.createElement('div');
+    row.className = 'chart-kpi-status';
+    const dot = document.createElement('span');
+    const sev = (card.severity === 'ok' || card.severity === 'warn' || card.severity === 'bad' || card.severity === 'idle') ? card.severity : 'idle';
+    dot.className = `chart-kpi-status-dot ${sev}`;
+    row.appendChild(dot);
+    const txt = document.createElement('span');
+    txt.textContent = String(card.status ?? card.value ?? '—');
+    row.appendChild(txt);
+    wrap.appendChild(row);
   } else if (card.type === 'table') {
     const tbl = document.createElement('table');
     tbl.className = 'chart-table';
@@ -1624,6 +1977,89 @@ function renderChartCard(bubble, card) {
       for (const cell of row) {
         const td = document.createElement('td');
         td.textContent = typeof cell === 'number' ? fmt(cell) : String(cell ?? '');
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    wrap.appendChild(tbl);
+  } else if (card.type === 'comparison') {
+    // Modelo 303 scenario comparison — feasible scenarios ranked by net IVA.
+    const tbl = document.createElement('table');
+    tbl.className = 'chart-table chart-table-comparison';
+    const thead = tbl.appendChild(document.createElement('thead'));
+    const trh = thead.appendChild(document.createElement('tr'));
+    for (const c of ['Rank', 'Scenario', 'Net result', 'vs baseline', 'Status']) {
+      const th = document.createElement('th');
+      th.textContent = c;
+      trh.appendChild(th);
+    }
+    const tbody = tbl.appendChild(document.createElement('tbody'));
+    const rows = Array.isArray(card.rows) ? card.rows : [];
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      const cells = [
+        r.rank == null ? '—' : String(r.rank),
+        r.name,
+        `€${Number(r.netTaxQuarter ?? 0).toFixed(2)}`,
+        r.feasible ? (Number(r.vsBaselineDelta) < 0 ? `saves €${Math.abs(r.vsBaselineDelta).toFixed(2)}` : Number(r.vsBaselineDelta) > 0 ? `costs €${Number(r.vsBaselineDelta).toFixed(2)} more` : 'baseline') : '—',
+        r.feasible ? 'feasible' : (r.infeasibilityNote ?? 'infeasible'),
+      ];
+      for (const cell of cells) {
+        const td = document.createElement('td');
+        td.textContent = String(cell ?? '');
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    wrap.appendChild(tbl);
+  } else if (card.type === 'casillas') {
+    // Modelo 303 casillas — per-scenario casilla diff vs baseline.
+    const tbl = document.createElement('table');
+    tbl.className = 'chart-table chart-table-casillas';
+    const thead = tbl.appendChild(document.createElement('thead'));
+    const trh = thead.appendChild(document.createElement('tr'));
+    for (const c of ['Casilla', 'Description', 'Value', 'Δ vs baseline']) {
+      const th = document.createElement('th');
+      th.textContent = c;
+      trh.appendChild(th);
+    }
+    const tbody = tbl.appendChild(document.createElement('tbody'));
+    const rows = Array.isArray(card.rows) ? card.rows : [];
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      const delta = Number(r.deltaVsBaseline ?? 0);
+      const cells = [
+        String(r.n),
+        r.label,
+        `€${Number(r.value ?? 0).toFixed(2)}`,
+        delta === 0 ? '—' : (delta < 0 ? `−€${Math.abs(delta).toFixed(2)}` : `+€${delta.toFixed(2)}`),
+      ];
+      for (const cell of cells) {
+        const td = document.createElement('td');
+        td.textContent = String(cell ?? '');
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    wrap.appendChild(tbl);
+  } else if (card.type === 'levers') {
+    // Modelo 303 levers applied — non-default scenario knobs.
+    const tbl = document.createElement('table');
+    tbl.className = 'chart-table chart-table-levers';
+    const thead = tbl.appendChild(document.createElement('thead'));
+    const trh = thead.appendChild(document.createElement('tr'));
+    for (const c of ['Lever', 'Detail']) {
+      const th = document.createElement('th');
+      th.textContent = c;
+      trh.appendChild(th);
+    }
+    const tbody = tbl.appendChild(document.createElement('tbody'));
+    const rows = Array.isArray(card.rows) ? card.rows : [];
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      for (const cell of [r.kind, r.description]) {
+        const td = document.createElement('td');
+        td.textContent = String(cell ?? '');
         tr.appendChild(td);
       }
       tbody.appendChild(tr);

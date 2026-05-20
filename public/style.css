@@ -289,6 +289,29 @@ html, body { height: 100%; font-family: var(--font); font-size: 14px; }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
+/* Light-theme text overrides — the chart-card base ships dark-glass colors
+   (#f1f5f9 title, #f8fafc kpi-value, #e2e8f0 table) which render
+   invisibly on the white dashboard background. Re-stain everything for
+   light theme when the card is inside the AEAT/Beckham dashboard grid. */
+.bk151-dashboard-cell .chart-card-title       { color: var(--text-primary); }
+.bk151-dashboard-cell .chart-card-subtitle    { color: var(--text-muted); }
+.bk151-dashboard-cell .chart-kpi-value        { color: var(--text-primary); }
+.bk151-dashboard-cell .chart-kpi-status       {
+  font-size: 18px; font-weight: 600; color: var(--text-primary);
+  line-height: 1.3; margin-top: 4px; word-break: break-word;
+}
+.bk151-dashboard-cell .chart-kpi-status-dot   {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  margin-right: 8px; vertical-align: middle;
+  background: var(--text-muted);
+}
+.bk151-dashboard-cell .chart-kpi-status-dot.ok    { background: #10b981; }
+.bk151-dashboard-cell .chart-kpi-status-dot.warn  { background: #f59e0b; }
+.bk151-dashboard-cell .chart-kpi-status-dot.bad   { background: #ef4444; }
+.bk151-dashboard-cell .chart-kpi-status-dot.idle  { background: #94a3b8; }
+.bk151-dashboard-cell .chart-table            { color: var(--text-primary); }
+.bk151-dashboard-cell .chart-table thead th   { color: var(--text-muted); border-bottom-color: var(--border); }
+.bk151-dashboard-cell .chart-table tbody td   { border-bottom-color: var(--border); }
 
 /* User prompt appears as a compact inline chip inside the canvas — sits
    on its own row in the grid (spans full width) and visually anchors
@@ -2208,3 +2231,126 @@ html, body { height: 100%; font-family: var(--font); font-size: 14px; }
 }
 .cal-event-detail-footer a { color: var(--accent); text-decoration: none; }
 .cal-event-detail-footer a:hover { text-decoration: underline; }
+
+/* ─── AEAT Calendario view (Sede-specific) ───────────────────────────────── */
+.cal-view {
+  display: flex; flex-direction: column;
+  height: 100%; background: #f8fafc;
+}
+.cal-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 16px 24px; background: #fff;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+.cal-title { display: flex; gap: 12px; align-items: center; }
+.cal-title-icon { font-size: 24px; }
+.cal-title-name { font-size: 16px; font-weight: 600; color: #0f172a; }
+.cal-title-hint { font-size: 12px; color: #64748b; margin-top: 2px; }
+.cal-controls { display: flex; gap: 8px; align-items: center; }
+.cal-year select {
+  padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 6px;
+  font-size: 13px; background: #fff;
+}
+.cal-refresh {
+  padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px;
+  background: #fff; cursor: pointer; font-size: 13px;
+}
+.cal-refresh:hover { background: #f1f5f9; }
+
+.cal-body {
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  flex: 1; min-height: 0;
+  overflow: hidden;
+}
+.cal-month-grid {
+  padding: 20px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  align-content: start;
+}
+.cal-loading { grid-column: 1 / -1; padding: 40px; text-align: center; color: #64748b; }
+
+.cal-month {
+  background: #fff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 10px;
+  padding: 14px;
+  min-height: 90px;
+  display: flex; flex-direction: column;
+}
+.cal-month-name {
+  font-size: 12px; font-weight: 700; color: #475569;
+  text-transform: uppercase; letter-spacing: 0.05em;
+  margin-bottom: 10px;
+}
+.cal-month-events {
+  display: flex; flex-wrap: wrap; gap: 6px;
+}
+.cal-month-empty { color: #94a3b8; font-size: 12px; }
+.cal-event {
+  display: flex; flex-direction: column; align-items: center;
+  min-width: 50px;
+  padding: 6px 8px;
+  background: #ede9fe;
+  border: 1px solid #c4b5fd;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.cal-event:hover { background: #ddd6fe; transform: translateY(-1px); }
+.cal-event.soon { background: #fef3c7; border-color: #fcd34d; }
+.cal-event.soon:hover { background: #fde68a; }
+.cal-event.past { background: #f1f5f9; border-color: #cbd5e1; opacity: 0.55; }
+.cal-event-day { font-size: 11px; color: #64748b; font-weight: 500; }
+.cal-event-code { font-size: 13px; font-weight: 700; color: #1e293b; }
+
+.cal-drawer {
+  background: #fff;
+  border-left: 1px solid rgba(15, 23, 42, 0.08);
+  overflow-y: auto;
+  padding: 20px;
+}
+.cal-drawer-empty { color: #94a3b8; font-size: 13px; padding: 20px 0; text-align: center; }
+.cal-drawer-head { border-bottom: 1px solid rgba(15, 23, 42, 0.06); padding-bottom: 12px; margin-bottom: 16px; }
+.cal-drawer-code {
+  display: inline-block;
+  padding: 3px 8px;
+  background: #ede9fe; color: #5b21b6;
+  border-radius: 4px;
+  font-size: 11px; font-weight: 700;
+  margin-bottom: 8px;
+}
+.cal-drawer-title { font-size: 15px; font-weight: 600; color: #0f172a; line-height: 1.35; }
+.cal-drawer-meta { font-size: 12px; color: #64748b; margin-top: 6px; }
+.cal-drawer-section { margin-bottom: 16px; }
+.cal-drawer-section h4 {
+  font-size: 11px; font-weight: 700; color: #475569;
+  text-transform: uppercase; letter-spacing: 0.05em;
+  margin: 0 0 6px;
+}
+.cal-drawer-section p { margin: 0; font-size: 13px; line-height: 1.5; color: #1e293b; }
+.cal-drawer-section ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: #1e293b; }
+.cal-ask-btn {
+  width: 100%;
+  padding: 10px;
+  background: #6d28d9; color: #fff;
+  border: none; border-radius: 8px;
+  cursor: pointer; font-size: 13px; font-weight: 500;
+}
+.cal-ask-btn:hover { background: #5b21b6; }
+
+.cal-chat { max-height: 180px; overflow-y: auto; border-top: 1px solid rgba(15, 23, 42, 0.06); }
+.cal-input-bar {
+  padding: 12px 20px;
+  background: #fff;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+@media (max-width: 1100px) {
+  .cal-body { grid-template-columns: 1fr; }
+  .cal-drawer { border-left: none; border-top: 1px solid rgba(15, 23, 42, 0.08); }
+  .cal-month-grid { grid-template-columns: repeat(2, 1fr); }
+}

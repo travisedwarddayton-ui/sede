@@ -4,6 +4,9 @@ node_modules/
 # Build output
 dist/
 
+# Generated artifacts (PDFs, AEAT fixtures, debug captures)
+out/
+
 # Environment
 .env
 .env.local

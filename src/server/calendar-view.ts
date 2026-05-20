@@ -30,6 +30,7 @@ import { requireAuthApi } from '../core/middleware.js';
 // agent couldn't reach the date-bearing signals.
 import { getAgentConfig } from '../agents/registry.js';
 import { runAgentStream } from '../agents/loop.js';
+import { runAgentStreamOpenAI } from '../agents/openai-compatible-loop.js';
 import { getToolsForIntegrations } from '../agents/tools.js';
 import { discoverTenantMcpTools } from '../agents/mcp-tools.js';
 import { getTenant } from '../core/tenant.js';
@@ -349,7 +350,9 @@ export function attachCalendarViewRoutes(app: Express): void {
         systemPrompt: `${agentConfig.systemPrompt}\n\n## Current calendar window\n${systemEventsBlock}`,
       };
 
-      await runAgentStream(augmentedConfig, tools, message, history, tenantId, undefined, send);
+      const m = (augmentedConfig.model ?? '').toLowerCase();
+      const runLoop = (m.startsWith('claude-') || m === '' || m === 'anthropic') ? runAgentStream : runAgentStreamOpenAI;
+      await runLoop(augmentedConfig, tools, message, history, tenantId, undefined, send);
     } catch (err: any) {
       send({ type: 'error', message: err?.message ?? 'Chat failed' });
     }

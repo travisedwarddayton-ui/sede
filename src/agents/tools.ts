@@ -8,6 +8,21 @@ import { callToolForTenant } from '../core/agents/mcp.js';
 import type { TenantId } from '../core/types/branded.js';
 import { runBeckhamEstimator } from './aeat/beckham-151/graph.js';
 import { runHoldedBridge }     from './aeat/holded-bridge/graph.js';
+import { runBeckhamEligibility } from './aeat/beckham-eligibility/graph.js';
+import { runCalendario, answerCalendarItemQuestion } from './aeat/calendario/graph.js';
+import { runTaxAssistant } from './aeat/tax-assistant/graph.js';
+import { runAeatDownload } from './aeat/download/graph.js';
+import { runModelo303WhatIf } from './aeat/modelos/303/graph.js';
+import type { IvaRate, RegimeChoice } from './aeat/modelos/engine/types.js';
+import { getProfile } from '../core/profile/profile.js';
+import { getTaxStatus } from './sede/queries/tax-status/graph.js';
+import { findNextDeadlines } from './sede/queries/deadlines/graph.js';
+import { engineerModelo } from './sede/queries/engineer-modelo/graph.js';
+import { lookupTaxRule } from './sede/queries/lookup-rule/graph.js';
+import { buildPersonalTaxGraph } from './sede/ontology/graph.js';
+import { runCatalogQuery, QUERY_CATALOG } from '../core/ontology/reader.js';
+import { searchKb, vllmComplete } from '../core/tax-kb/client.js';
+import { personsCol } from '../core/db/mongo.js';
 
 // ---------------------------------------------------------------------------
 // Tool definitions per integration
@@ -362,15 +377,19 @@ const PRESENTATION_TOOLS: Tool[] = [
       '  • `bar`         — comparison across discrete buckets (top customers, expense by category)\n' +
       '  • `stacked_bar` — composition over a sequence (A/R aging buckets, expenses by category over months)\n' +
       '  • `pie`         — share of a whole (single-window category mix)\n' +
-      '  • `kpi`         — one headline number + a delta (cash on hand, runway in months, MoM revenue)\n' +
+      '  • `kpi`         — one headline NUMBER (with optional unit) + optional delta. Only for actual numerics — never stuff status strings into unit.\n' +
+      '  • `status_kpi`  — one short STATUS LINE + colored severity dot. Use for non-numeric statuses like "Beckham (inferred)", "✓ Clean", "3 unread message(s)". Required: title, status (string), severity ("ok"|"warn"|"bad"|"idle"). Optional: subtitle.\n' +
       '  • `table`       — a small list with mixed columns (overdue invoices, top suppliers with amounts + dates)\n' +
-      'You can emit MULTIPLE chart calls in a single reply to compose a CFO-grade view (e.g. KPI tiles up top, line + stacked bar below).',
+      '  • `comparison`  — Modelo 303 scenario comparison table. Rows: { scenarioId, name, netTaxQuarter, vsBaselineDelta, rank, feasible, infeasibilityNote?, warnings }.\n' +
+      '  • `casillas`    — Modelo 303 per-scenario casilla breakdown vs baseline. Rows: { n, label, value, deltaVsBaseline }.\n' +
+      '  • `levers`      — Modelo 303 applied levers list. Rows: { kind, description }.\n' +
+      'You can emit MULTIPLE chart calls in a single reply to compose a CFO-grade view (e.g. KPI tiles up top, line + stacked bar below). When pre-baked cards come back in a chartManifest, emit them VERBATIM — pass title/subtitle/value/status/severity/rows through unchanged.',
     input_schema: {
       type: 'object',
       properties: {
         type: {
           type: 'string',
-          enum: ['line', 'bar', 'stacked_bar', 'pie', 'kpi', 'table'],
+          enum: ['line', 'bar', 'stacked_bar', 'pie', 'kpi', 'status_kpi', 'table', 'comparison', 'casillas', 'levers'],
           description: 'Chart kind. See tool description for when to use which.',
         },
         title: { type: 'string', description: 'Card title shown above the chart.' },
@@ -410,8 +429,24 @@ const PRESENTATION_TOOLS: Tool[] = [
         },
         rows: {
           type: 'array',
-          description: 'Row data for a table card. Each row is an array of cell values aligned to columns.',
+          description:
+            'Row data. Shape depends on `type`:\n' +
+            '  • `table`      — each row is an array of cell values aligned to `columns`.\n' +
+            '  • `comparison` — each row is { scenarioId, name, netTaxQuarter, vsBaselineDelta, rank, feasible, infeasibilityNote?, warnings }.\n' +
+            '  • `casillas`   — each row is { n, label, value, deltaVsBaseline }.\n' +
+            '  • `levers`     — each row is { kind, description }.',
         },
+
+        // For status_kpi:
+        status: { type: 'string', description: 'Status line text for a status_kpi card. Free text, ~30 chars ideal.' },
+        severity: {
+          type: 'string',
+          enum: ['ok', 'warn', 'bad', 'idle'],
+          description: 'Severity dot color for a status_kpi card. ok=green, warn=amber, bad=red, idle=gray.',
+        },
+
+        // For casillas / levers (scoped to a specific scenario):
+        scenarioId: { type: 'string', description: 'For casillas / levers cards — the Modelo 303 scenario id this card belongs to.' },
       },
       required: ['type', 'title'],
     },
@@ -427,6 +462,103 @@ const PRESENTATION_TOOLS: Tool[] = [
 // ---------------------------------------------------------------------------
 
 const AEAT_TOOLS: Tool[] = [
+  // ── Sede query-type tools — the unified agent's primary surface ─────────
+  {
+    name: 'build_personal_tax_graph',
+    description:
+      'Build or refresh the user\'s personal Spanish-tax semantic graph. Runs the engineered Ontology-Build LangGraph: pulls every available source (cert identity, user-confirmed regime, AEAT census, Holded transactions + contacts, Calendario obligations, Beckham eligibility signals, AEAT filings + notifications, fiscal periods) and projects each into the canonical 14-domain ontology — :Person + :Cert + :TaxRegime + :IaeActivity + :Address + :Counterparty + :IncomeLine + :ExpenseLine + :FiscalYear + :FiscalQuarter + :Obligation + :EligibilitySignal + :Filing + :Notification — with :SOURCED_FROM provenance on every entity. Then links each load-bearing entity (:Obligation, :TaxRegime, :IaeActivity) to its canonical Spain Tax KB rule via :KbRuleRef shadow nodes. ' +
+      'Idempotent — re-running updates entities rather than duplicating. Call this on first-open, after the user confirms regime, or when the user explicitly asks to "refresh my data". After receiving the result, emit each chartManifest entry via the chart tool, then narrate the totalNow + delta in ONE short sentence.',
+    input_schema: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'query_personal_tax_graph',
+    description:
+      'Run a named Cypher query against the user\'s personal tax-graph ontology. Use this for ANY "show me…" question that touches multiple entities — far more powerful than re-running primitive LangGraphs because it traverses the relationships between :Person, :FiscalQuarter, :Obligation, :IncomeLine, :Counterparty, :EligibilitySignal, :KbRuleRef, etc. Query slugs available:\n' +
+      QUERY_CATALOG.map((q) => `  • ${q.slug} — ${q.description}`).join('\n') +
+      '\nPass the query slug + any required params. Returns rows.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        slug:   { type: 'string', enum: QUERY_CATALOG.map((q) => q.slug), description: 'Which catalog query to run.' },
+        params: { type: 'object', description: 'Params for the query — see catalog description for required fields.' },
+      },
+      required: ['slug'],
+    },
+  },
+  {
+    name: 'get_tax_status',
+    description:
+      'PRIMARY snapshot tool. Run the Sede tax-status LangGraph: pulls AEAT (cert-auth download), Beckham eligibility advisor, and Calendario in parallel, applies the confirmed-vs-candidate split, and returns a 10-card chartManifest covering regime, next deadline, debt status, notifications, open procedures, foreign-source income share, confirmed modelos, candidate suggestions, Beckham signals, and AEAT filings on record. ' +
+      'Auto-brief tool — call on open or when the user asks "where do I stand?". After receiving the result, emit every chartManifest entry via the chart tool in order, then write ONE short plain English sentence using the diagnostics.notes (e.g. "regime_unconfirmed" → ask the user to confirm regime; "urgent_deadline:303:7d" → name the urgent filing).',
+    input_schema: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'find_next_deadlines',
+    description:
+      'Unified deadline feed across AEAT + DEHú + Seg Social. Run the Sede deadlines LangGraph: Calendario provides AEAT modelo dates today; DEHú and Seg Social drivers are stubbed (driver_pending in diagnostics.notes). Returns a chartManifest with: next-deadline status_kpi, 30-day KPI, confirmed deadlines table, candidate suggestions table. Use when the user asks "what\'s due?", "what\'s next?", "when is X?".',
+    input_schema: {
+      type: 'object',
+      properties: { year: { type: 'number', description: 'Target year (default = current).' } },
+      required: [],
+    },
+  },
+  {
+    name: 'engineer_modelo',
+    description:
+      'Tax-structure what-if engine for a specific modelo. Today only Modelo 303 has a fully built engine (parallel scenario fan-out: baseline + with_beckham + with_redeme + defer_late_q + exclude_contested + user-added scenarios; comparison table; casilla diffs; applied levers). For 130 / 100 / 151 / 720 / 349 / 390 it returns a "not yet built — roadmap" stub with the catalog. ' +
+      'Use when the user asks to explore filing scenarios, do what-if analysis, or engineer their tax structure for a quarter. Always emit every chartManifest entry via the chart tool, then narrate baseline + savings opportunity in ONE short sentence.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        modelo_code: { type: 'string', description: 'Modelo code e.g. "303", "130", "100", "151", "720", "349", "390".' },
+        year:    { type: 'number', description: 'Target year (default = current).' },
+        quarter: { type: 'number', enum: [1, 2, 3, 4], description: 'Target quarter for quarterly modelos.' },
+      },
+      required: ['modelo_code'],
+    },
+  },
+  {
+    name: 'lookup_tax_rule',
+    description:
+      'Grounded Spain tax-rule lookup. PRIMARY tool for ANY question about a Spanish tax rule, threshold, deadline, regime definition, or "what should I do" — runs the engineered grounded-RAG LangGraph: pulls this tenant\'s context (FilerKind, BeckhamSignal, CalendarioItem nodes) AND searches both the shared Spain Tax KB and the tenant\'s isolated KB, then forces vLLM to cite [N] for every rule statement (refuses if no grounding). Returns chartManifest: question card, answer card, tenant-context table, citations table. ' +
+      'Use this INSTEAD of writing tax answers from general knowledge. Without the grounded RAG layer, vLLM hallucinates ("Modelo 151 is Mexican beer").',
+    input_schema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'The user\'s tax / rule / definition question in natural language (Spanish or English).' },
+        language: { type: 'string', enum: ['es', 'en', 'auto'], description: 'Optional. Force synthesis language; defaults to auto-detect.' },
+      },
+      required: ['question'],
+    },
+  },
+
+  // ── Tenant-state mutation ──────────────────────────────────────────────
+  {
+    name: 'query_tax_knowledgebase',
+    description:
+      'Query the Spain Tax Knowledgebase — a FalkorDB graph populated with Spanish tax rules, articles, modelos, deadlines, régimen-especial entries, and their relationships. Returns the matching nodes plus their first-hop neighbors so the caller has context.\n\n' +
+      'Use this whenever the user asks a rule question (eligibility, deadline, threshold, modelo applicability, definition). Cite the matched nodes when answering — never paraphrase a rule without grounding in a returned record. Fails-closed when the KB is unreachable; if you get an error response, tell the user the rules layer is offline and answer from general knowledge only.\n\n' +
+      'By default the search runs across BOTH the shared spain_tax_corpus AND this tenant\'s isolated per-tenant graph (spain_tax_<tenantId>). Tenant-graph hits are returned first when present. The tool refuses to query any other tenant\'s graph — cross-tenant access is blocked at the server.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'The user\'s rule question in natural language, OR a key term (e.g. "Modelo 720", "Beckham eligibility", "Art. 93 LIRPF", "trimestral 303 deadline"). Matched case-insensitively against every node\'s string properties.',
+        },
+        limit: {
+          type: 'number',
+          description: 'Max hits to return (default 8, max 25). Each hit also includes its 1-hop neighbors.',
+        },
+        scope: {
+          type: 'string',
+          enum: ['tenant', 'corpus', 'both'],
+          description: 'Which scope to query: "tenant" = only the tenant\'s isolated graph; "corpus" = only the shared public Spain tax KB; "both" (default) = tenant first, then corpus to fill in.',
+        },
+      },
+      required: ['query'],
+    },
+  },
   {
     name: 'enrich_beckham_151_from_holded',
     description:
@@ -439,6 +571,81 @@ const AEAT_TOOLS: Tool[] = [
         modelo_149_election_year:  { type: 'number', description: 'Calendar year the user filed Modelo 149 — needed downstream by the estimator.' },
       },
       required: ['tax_year', 'modelo_149_election_year'],
+    },
+  },
+  {
+    name: 'ask_personalized_tax_question',
+    description:
+      'PRIMARY TOOL for ANY Spanish tax rule, definition, threshold, deadline, or "what should I do" question. Runs Sede\'s personalized-tax-RAG engineered LangGraph: pulls the user\'s real situation from this tenant\'s isolated graph (:FilerKind / :BeckhamSignal / :CalendarioItem nodes) AND searches both the shared Spain Tax KB corpus and the tenant\'s isolated KB, then synthesizes a grounded answer with the vLLM Qwen model. The synthesis prompt FORCES the model to cite [N] for every rule statement and to refuse if no grounding exists — this is how Sede prevents the "Modelo 151 is Mexican beer"-class hallucination. Every Q&A is persisted to the tenant graph as :TaxQuery -[:CITES]-> :CitedCorpusNode + -[:GROUNDED_IN_CONTEXT]-> :UserContextFact, so future questions can reuse prior grounding. ' +
+      'Use this INSTEAD of writing a tax answer from the model\'s general knowledge. The bare query_tax_knowledgebase tool returns raw FalkorDB nodes for cases where you want to do your own composition, but for user-facing answers always prefer this one.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'The user\'s tax / rule / deadline / definition question in natural language. Spanish or English — the graph auto-detects.' },
+        language: { type: 'string', enum: ['es', 'en', 'auto'], description: 'Optional. Force the synthesis language; defaults to auto-detect from the question.' },
+      },
+      required: ['question'],
+    },
+  },
+  {
+    name: 'get_aeat_dashboard',
+    description:
+      'Run the cert-auth AEAT download LangGraph and return the 12-card AEAT-only dashboard. Most callers should use `get_unified_aeat_dashboard` instead — that one combines this with Beckham eligibility + Calendario for the one-stop AEAT view.',
+    input_schema: {
+      type: 'object',
+      properties: {},
+      required: [],
+    },
+  },
+  {
+    name: 'get_unified_aeat_dashboard',
+    description:
+      'Run all three AEAT pipelines (cert-auth download, Beckham eligibility, Calendario) and return ONE curated chartManifest covering the user\'s complete Spanish-tax situation: tax regime, next deadline, Beckham verdict, debt status, open procedures, unread notifications, applicable modelos, income profile, recent filings. Single call replaces the prior per-sub-agent dashboards.',
+    input_schema: {
+      type: 'object',
+      properties: {},
+      required: [],
+    },
+  },
+  {
+    name: 'get_aeat_calendar',
+    description:
+      'Run the AEAT Calendario engineered LangGraph against this tenant\'s real data. Pulls Holded transactions + contacts, reads the tenant\'s persisted :BeckhamSignal nodes, infers which filer kinds apply (autónomo / employee / Beckham / sociedad / has-rentals / has-eu-intracom / has-foreign-assets), filters the canonical AEAT modelo catalog, RAG-enriches each surviving entry with Spain Tax KB citations, computes due dates, and persists everything as :CalendarioRun → :CalendarioItem nodes (with :APPLIES_BECAUSE edges to detected :FilerKind nodes) in the tenant\'s isolated FalkorDB graph. ' +
+      'Returns the list of applicable modelos (each with title, description, requirements, dueDates, nextDue, daysUntilNext, penaltyNote, kbCitations) plus a chartManifest the agent emits via the chart tool. After emitting charts, narrate the single most important upcoming deadline in ONE short sentence.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        year: { type: 'number', description: 'Target calendar year (default = current year).' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'ask_about_calendar_item',
+    description:
+      'RAG-backed Q&A about a specific AEAT calendar item. Reads the persisted :CalendarioItem from this tenant\'s graph, hits the Spain Tax KB with a composed query (item title + user question), and returns a structured answer with description, requirements, deadline, penalty, and corpus citations. Use this whenever the user asks "what is Modelo X?", "what do I need to file X?", "when is X due?", or any rule question scoped to a specific modelo.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        item_code: { type: 'string', description: 'Modelo code (e.g. "303", "130", "100", "151", "720").' },
+        question:  { type: 'string', description: 'The user\'s question about that modelo.' },
+        year:      { type: 'number', description: 'Optional. Year of the persisted calendar run to read (default = current).' },
+      },
+      required: ['item_code', 'question'],
+    },
+  },
+  {
+    name: 'check_beckham_eligibility',
+    description:
+      'Run the Beckham (LIRPF Art. 93) PROACTIVE-ADVISORY LangGraph against this tenant\'s real data. The graph reads Holded transactions (multi-year, with AEAT-bill detection for Modelos 130/151/100/303/720), cert identity (NIF prefix, issuance date, validity), and the Spain Tax-KB. It INFERS each Beckham signal (profile shape, qualifying basis, current regime, residency timeline, Modelo 149 status, six-year clock, adjacent obligations) with status + confidence + evidence + a recommended action — never a question back to the user. Every signal is persisted to the tenant\'s isolated FalkorDB graph (db_<tenantId>) as :BeckhamSignal nodes with :BASED_ON edges to source records. ' +
+      'After receiving the result, emit every entry in chartManifest via the `chart` tool in order. Then narrate the verdict headline + rationale in ONE short sentence. Never ask the user to confirm — the graph already determined the status from data.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        tax_year:         { type: 'number', description: 'Target tax year (drives the six-year clock + Holded year window). Defaults to current year.' },
+        lookback_years:   { type: 'number', description: 'Optional. How many prior years of Holded data to pull for the inference. Default 5.' },
+      },
+      required: [],
     },
   },
   {
@@ -463,6 +670,76 @@ const AEAT_TOOLS: Tool[] = [
         notes:                               { type: 'string',  description: 'Optional free-text context the LLM may want recorded with the estimate.' },
       },
       required: ['tax_year', 'modelo_149_election_year', 'spanish_labor_income_eur', 'spanish_labor_retentions_eur'],
+    },
+  },
+  {
+    name: 'confirm_tax_regime',
+    description:
+      'Record the user\'s tax regime once, ending the system\'s guesswork. This is the ONLY way (besides AEAT datos censales returning the regime) to set a confirmed regime on the consolidated profile. Calling it writes profile.fiscal.regime + regimeConfirmedAt + regimeSource="user". ' +
+      'After this, the Calendario LangGraph will treat the regime as user-confirmed and drive the calendar accordingly (e.g. drop Modelo 130/100 when Beckham is confirmed, surface 151/149). ' +
+      'CRITICAL: never call this with a guess. Only call when the user has explicitly stated their regime (e.g. "I\'m under Beckham", "I\'m a standard autónomo IRPF general"). If unsure, ask the user first.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        regime: {
+          type: 'string',
+          enum: ['beckham', 'standard-irpf', 'autonomo-irpf-general', 'sociedad', 'irnr'],
+          description:
+            'The user\'s actual tax regime:\n' +
+            '  • beckham                 — Régimen especial Art. 93 LIRPF (filed Modelo 149).\n' +
+            '  • standard-irpf           — Employee on Spanish payroll, standard IRPF.\n' +
+            '  • autonomo-irpf-general   — Self-employed under standard IRPF (Modelo 130 + 303 + Renta 100).\n' +
+            '  • sociedad                — Spanish company (Impuesto sobre Sociedades / Modelo 200).\n' +
+            '  • irnr                    — Non-resident IRNR (Modelo 210).',
+        },
+        evidence: { type: 'string', description: 'Optional. Short note on how the regime was established (e.g. "user stated they filed Modelo 149 in 2024", "user confirmed they\'re a standard autónomo").' },
+      },
+      required: ['regime'],
+    },
+  },
+  {
+    name: 'run_modelo_303_whatif',
+    description:
+      'Run the Modelo 303 (IVA trimestral) WHAT-IF engineered LangGraph against this tenant\'s real Holded data. Pulls invoice + bill lines for the target quarter, reads :BeckhamSignal/QUALIFYING_BASIS from the tenant graph, then computes N scenarios IN PARALLEL — baseline + auto-generated suggestions (with_beckham, with_redeme, defer_late_q_invoices, exclude_contested_bills) + any user-added scenarios — each producing a full casilla map (boxes 1-9 IVA repercutido, 28-37 IVA soportado, 64-71 resultado, 110 compensación). Persists every scenario to the tenant graph as :Modelo303Run → :Modelo303Scenario → :Modelo303Casilla with :LeverApplied provenance. Returns a comparison table ranked by netTaxQuarter so the user can engineer their tax structure iteratively. ' +
+      'NO AEAT submission happens in this tool — every scenario is exploratory. Submission lives behind a separate `select_modelo_303_scenario` gate that interrupts for explicit user confirmation. After receiving the result, emit each entry in chartManifest via the `chart` tool in order, then narrate the baseline result + the single most useful savings opportunity in ONE short sentence.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        year:    { type: 'number', description: 'Target tax year (default = current year).' },
+        quarter: { type: 'number', enum: [1, 2, 3, 4], description: 'Target quarter (1-4). Default = current quarter.' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'add_modelo_303_scenario',
+    description:
+      'Add a custom what-if scenario to the most-recent Modelo 303 run, then re-run the engine and return the updated comparison. The LLM is responsible for translating the user\'s free-text request ("what if I move the Acme invoice to Q4?" / "what if I exclude the disputed Movistar bill?" / "what if I switch to REDEME?") into the structured `levers` payload. Reuses the same canonical Holded snapshot — no new data pull. ' +
+      'Always use this for user-initiated what-if requests; never invent a casilla calculation by hand.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        year:    { type: 'number', description: 'Tax year of the run to extend (default = current year).' },
+        quarter: { type: 'number', enum: [1, 2, 3, 4], description: 'Quarter of the run to extend (default = current quarter).' },
+        id:      { type: 'string', description: 'Stable scenario slug, e.g. "user_redeme_q3" or "user_exclude_movistar". Re-using an existing id overwrites that scenario.' },
+        name:    { type: 'string', description: 'Human-readable scenario name surfaced in the comparison table.' },
+        parentId:{ type: 'string', description: 'Optional. Parent scenario id this variant builds on (default = "baseline").' },
+        levers:  {
+          type: 'object',
+          description: 'Structured ScenarioLevers patch. Any field omitted falls back to the baseline default. See properties.',
+          properties: {
+            regime:               { type: 'string', enum: ['general', 'beckham_24a', 'simplificado', 'redeme', 'recargo_equivalencia'], description: 'Tax regime applied to the period.' },
+            ivaRateOverrides:     { type: 'object', additionalProperties: { type: 'number', enum: [0, 4, 10, 21] }, description: 'Line-level VAT rate reclassifications: lineId → new rate.' },
+            deductionInclusion:   { type: 'object', additionalProperties: { type: 'boolean' }, description: 'Include/exclude bill invoices: invoiceId → boolean. Set false to exclude.' },
+            prorrataPct:          { type: 'number', description: 'Mixed-activity proration in 0..1, or null for no prorrata.' },
+            periodReassignment:   { type: 'object', additionalProperties: { type: 'number', enum: [1, 2, 3, 4] }, description: 'Legitimate devengo period shifts: docId → target quarter.' },
+            modelo349OptIn:       { type: 'boolean', description: 'Opt in to Modelo 349 intra-EU recap.' },
+            compensacionCuotasOverride: { type: 'number', description: 'Override casilla 110 carry-forward (€).' },
+            verifactuMode:        { type: 'string', enum: ['voluntary', 'mandatory'], description: 'Verifactu compliance mode (2026-07 onward mandatory for autónomos).' },
+          },
+        },
+      },
+      required: ['id', 'name', 'levers'],
     },
   },
 ];
@@ -1007,12 +1284,505 @@ export async function executeTool(
       return { card_emitted: true, type: input.type, title: input.title };
     }
 
+    // ── Spain Tax Knowledgebase — graph traversal (tenant-isolated) ────────
+    case 'query_tax_knowledgebase': {
+      try {
+        const q     = String(input.query ?? '').trim();
+        const lim   = typeof input.limit === 'number' ? input.limit : undefined;
+        const scope = ['tenant', 'corpus', 'both'].includes(String(input.scope))
+          ? String(input.scope) as 'tenant' | 'corpus' | 'both'
+          : 'both';
+        if (!q) return { error: 'query is required' };
+
+        // Tenant-isolated graph name. Strip non-alphanumerics to match what we
+        // initialise via initTenantGraph / what the lab box provisions.
+        const tenantGraph = `spain_tax_${String(tenantId).replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const corpusGraph = process.env.SEDE_TAX_KB_DEFAULT_GRAPH ?? 'spain_tax_corpus';
+
+        // Route by scope. "both" tries tenant first (own data wins), then
+        // pads with corpus hits. We never accept a tool-provided graph name
+        // — cross-tenant queries are not addressable from the LLM layer.
+        if (scope === 'tenant') {
+          const r = await searchKb(q, { limit: lim, graphName: tenantGraph });
+          return { ...r, scope: 'tenant' };
+        }
+        if (scope === 'corpus') {
+          const r = await searchKb(q, { limit: lim, graphName: corpusGraph });
+          return { ...r, scope: 'corpus' };
+        }
+        // both — concatenate, mark provenance per hit.
+        const [tenantR, corpusR] = await Promise.all([
+          searchKb(q, { limit: lim, graphName: tenantGraph }).catch(() => null),
+          searchKb(q, { limit: lim, graphName: corpusGraph }).catch(() => null),
+        ]);
+        const hits = [
+          ...(tenantR?.hits ?? []).map((h) => ({ ...h, scope: 'tenant' as const })),
+          ...(corpusR?.hits ?? []).map((h) => ({ ...h, scope: 'corpus' as const })),
+        ];
+        return {
+          query: q,
+          tenantGraph,
+          corpusGraph,
+          hitCount: hits.length,
+          hits,
+          scope: 'both',
+        };
+      } catch (err: any) {
+        return {
+          error: String(err?.message ?? err),
+          available: false,
+        };
+      }
+    }
+
     // ── AEAT — Holded → Modelo 151 bridge ──────────────────────────────────
     case 'enrich_beckham_151_from_holded': {
       const result = await runHoldedBridge({
         tenantId:              tenantId as any,
         taxYear:               Number(input.tax_year),
         modelo149ElectionYear: Number(input.modelo_149_election_year),
+      });
+      return result;
+    }
+
+    // ── Personalized Tax RAG — engineered LangGraph ────────────────────────
+    case 'ask_personalized_tax_question': {
+      const q   = String(input.question ?? '').trim();
+      const lng = ['es', 'en', 'auto'].includes(String(input.language)) ? String(input.language) as 'es' | 'en' | 'auto' : 'auto';
+      if (!q) return { error: 'question is required' };
+      const result = await runTaxAssistant({
+        tenantId: tenantId as any,
+        question: q,
+        language: lng,
+      });
+      return result;
+    }
+
+    // ── AEAT — Full dashboard (cert-auth download + 12 cards) ──────────────
+    case 'get_aeat_dashboard': {
+      const result = await runAeatDownload({ tenantId: tenantId as any });
+      return result;
+    }
+
+    // ── AEAT — Unified one-stop dashboard ──────────────────────────────────
+    // Runs cert-auth download + Beckham eligibility + Calendario in parallel
+    // and returns ONE curated chartManifest. Replaces the per-sub-agent
+    // dashboards now that the AEAT sidebar entry is collapsed.
+    case 'get_unified_aeat_dashboard': {
+      const persons = await personsCol();
+      const tenant  = await persons.findOne(
+        { tenantId },
+        { projection: { _id: 0, certIdentity: 1, connectedIntegrations: 1 } },
+      );
+      const year = new Date().getFullYear();
+      const [aeat, beckham, cal, profile] = await Promise.all([
+        runAeatDownload({ tenantId: tenantId as any }).catch((err: any) => ({
+          enabled: false, certAccepted: false, attempts: [], chartManifest: [],
+          summary: `AEAT download failed: ${String(err?.message ?? err).slice(0, 200)}`,
+        } as any)),
+        runBeckhamEligibility({
+          tenantId: tenantId as any, taxYear: year,
+          cert: tenant?.certIdentity ?? undefined,
+          connectedIntegrations: tenant?.connectedIntegrations ?? [],
+        }).catch(() => null),
+        runCalendario({
+          tenantId: tenantId as any, year,
+          cert: tenant?.certIdentity ?? undefined,
+          connectedIntegrations: tenant?.connectedIntegrations ?? [],
+        }).catch(() => null),
+        getProfile(tenantId).catch(() => null),
+      ]);
+
+      const cards: any[] = [];
+
+      // ─── HERO ROW — three load-bearing KPIs ─────────────────────────────
+      // 1. Tax regime — strict authority hierarchy (no heuristic auto-assume):
+      //    a) AEAT datos censales (authoritative, when reachable)
+      //    b) profile.fiscal.regime + regimeConfirmedAt (user-confirmed)
+      //    c) candidate suggestions from heuristics → "Unconfirmed — please confirm"
+      //    d) nothing → "Unknown — connect more sources"
+      //
+      // CRITICAL: heuristics NEVER produce a confirmed regime. The system
+      // surfaces a "Confirm your regime" prompt instead. Travis 2026-05-18:
+      // prior version assumed Beckham from Z-NIE + foreign-source.
+      const liveRegime         = (aeat as any)?.attempts?.find?.((a: any) => a.endpointId === 'censo')?.data?.regime;
+      const userConfirmedRegime = profile?.fiscal?.regime;
+      const regimeConfirmedAt   = profile?.fiscal?.regimeConfirmedAt;
+      const candidateKinds: string[] = ((profile?.fiscal as any)?.candidateFilerKinds ?? []) as string[];
+      const beckhamCandidate   = candidateKinds.includes('beckham');
+
+      const labelFor = (r: string): string =>
+        r === 'beckham'              ? 'Beckham (Art. 93 LIRPF)'
+        : r === 'standard-irpf'      ? 'Standard IRPF (employee)'
+        : r === 'autonomo-irpf-general' ? 'Autónomo — IRPF general'
+        : r === 'sociedad'           ? 'Sociedad (Impuesto sobre Sociedades)'
+        : r === 'irnr'               ? 'IRNR (non-resident)'
+        : r;
+
+      let regimeLabel: string;
+      let regimeSubtitle: string;
+      let regimeSeverity: 'ok' | 'warn' | 'idle' = 'idle';
+
+      if (liveRegime) {
+        regimeLabel = String(liveRegime);
+        regimeSubtitle = 'Confirmed by AEAT datos censales';
+        regimeSeverity = 'ok';
+      } else if (userConfirmedRegime && userConfirmedRegime !== 'unknown') {
+        regimeLabel = labelFor(userConfirmedRegime);
+        const dateStr = regimeConfirmedAt
+          ? ` — confirmed ${new Date(regimeConfirmedAt).toISOString().slice(0, 10)}`
+          : '';
+        regimeSubtitle = `User-confirmed${dateStr}`;
+        regimeSeverity = 'ok';
+      } else if (beckhamCandidate) {
+        regimeLabel = 'Unconfirmed — please confirm';
+        regimeSubtitle = 'Heuristics suggest you may be eligible for Beckham. Tell me your actual regime (standard IRPF general autónomo, Beckham, etc.) so I can stop guessing.';
+        regimeSeverity = 'warn';
+      } else {
+        regimeLabel = 'Unconfirmed — please confirm';
+        regimeSubtitle = 'I need you to tell me your regime: standard autónomo IRPF general, Beckham (Art. 93), employed standard IRPF, sociedad, or non-resident IRNR.';
+        regimeSeverity = 'warn';
+      }
+
+      cards.push({
+        type: 'status_kpi',
+        title: 'Tax regime',
+        subtitle: regimeSubtitle,
+        status: regimeLabel,
+        severity: regimeSeverity,
+      });
+
+      // 2. Next deadline (from Calendario) — CONFIRMED items only, never
+      //    candidates. A Beckham candidate's 149 due-date should not pose
+      //    as the user's "next deadline" if Beckham isn't actually elected.
+      const confirmedItems = (cal?.items ?? []).filter((it: any) => it.inclusionGrade !== 'candidate');
+      const candidateItems = (cal?.items ?? []).filter((it: any) => it.inclusionGrade === 'candidate');
+      const nextItem = confirmedItems.find((it) => it.nextDue);
+      const daysUntil = nextItem?.daysUntilNext;
+      const deadlineSeverity = nextItem
+        ? (typeof daysUntil === 'number' && daysUntil <= 14 ? 'bad'
+          : typeof daysUntil === 'number' && daysUntil <= 30 ? 'warn'
+          : 'ok')
+        : 'idle';
+      cards.push({
+        type: 'status_kpi',
+        title: 'Next deadline',
+        subtitle: nextItem ? nextItem.title : 'No upcoming filings before year-end',
+        status: nextItem
+          ? `${nextItem.nextDue} · ${daysUntil ?? '?'} days away`
+          : 'Nothing on your AEAT calendar',
+        severity: deadlineSeverity,
+      });
+
+      // 3. Beckham verdict
+      const supportive = beckham?.signals?.filter((s) => s.status === 'eligible-strong' || s.status === 'eligible-likely').length ?? 0;
+      const totalSig = beckham?.signals?.length ?? 0;
+      cards.push({
+        type: 'status_kpi',
+        title: 'Beckham eligibility',
+        subtitle: beckham?.verdict?.headline ?? 'Eligibility advisor not yet run',
+        status: beckham
+          ? `${supportive} / ${totalSig} signals supportive · ${beckham.verdict.confidence} confidence`
+          : 'Not enough data yet',
+        severity: !beckham
+          ? 'idle'
+          : beckham.verdict.overall === 'STRONG-CANDIDATE' || beckham.verdict.overall === 'LIKELY-CANDIDATE' ? 'ok'
+          : beckham.verdict.overall === 'NOT-A-CANDIDATE' ? 'bad'
+          : 'warn',
+      });
+
+      // ─── STATUS ROW ─────────────────────────────────────────────────────
+      // 4. Debt status
+      const deudasAttempt = (aeat as any)?.attempts?.find?.((a: any) => a.endpointId === 'deudas');
+      const cleanDebt = deudasAttempt?.data?.clean === true;
+      const debtAmount = deudasAttempt?.data?.totalDebtEur;
+      cards.push({
+        type: 'status_kpi',
+        title: 'Debt status',
+        subtitle: cleanDebt
+          ? 'No outstanding debts with AEAT.'
+          : debtAmount
+            ? `Outstanding: €${debtAmount}`
+            : 'AEAT auth-chain blocked deep parse — not yet confirmed.',
+        status: cleanDebt ? '✓ Clean — no debts' : debtAmount ? `€${debtAmount} outstanding` : 'Unconfirmed',
+        severity: cleanDebt ? 'ok' : debtAmount ? 'bad' : 'idle',
+      });
+
+      // 5. AEAT notifications
+      const notifAttempt = (aeat as any)?.attempts?.find?.((a: any) => a.endpointId === 'notifications');
+      const notifCount   = (notifAttempt?.data?.count as number) ?? 0;
+      cards.push({
+        type: 'status_kpi',
+        title: 'AEAT notifications',
+        subtitle: notifCount > 0
+          ? 'Unread messages in your AEAT mailbox'
+          : 'AEAT page rendered; parser refinement pending',
+        status: notifCount > 0 ? `${notifCount} unread message(s)` : 'No messages parsed yet',
+        severity: notifCount > 0 ? 'warn' : 'idle',
+      });
+
+      // 6. Open procedures
+      const exAttempt = (aeat as any)?.attempts?.find?.((a: any) => a.endpointId === 'expedientes');
+      const openProc  = (exAttempt?.data?.open as number) ?? 0;
+      cards.push({
+        type: 'status_kpi',
+        title: 'Open procedures',
+        subtitle: openProc > 0 ? 'AEAT expedientes currently open' : 'Nothing parsed yet from the procedures page',
+        status: openProc > 0 ? `${openProc} open expediente(s)` : 'None',
+        severity: openProc > 0 ? 'warn' : 'idle',
+      });
+
+      // 7. Income profile from Holded — load-bearing for Beckham
+      const totalRev = (beckham?.holdedSignal?.eurRevenueEur ?? 0) +
+                       (beckham?.holdedSignal?.foreignCurrencyRevenue?.reduce((a, fx) => a + fx.total, 0) ?? 0);
+      const fxPct = totalRev > 0
+        ? ((totalRev - (beckham?.holdedSignal?.eurRevenueEur ?? 0)) / totalRev) * 100
+        : 0;
+      cards.push({
+        type: 'kpi',
+        title: 'Foreign-source income share',
+        subtitle: totalRev > 0
+          ? `From Holded — €${(beckham?.holdedSignal?.eurRevenueEur ?? 0).toLocaleString('en-US')} EUR + foreign FX`
+          : 'No Holded revenue data',
+        value: Math.round(fxPct),
+        unit: '%',
+      });
+
+      // ─── DETAIL ─────────────────────────────────────────────────────────
+      // 8. Applicable modelos — CONFIRMED only. Candidates render below in
+      //    a separate "consider these" table so the user can never confuse
+      //    a heuristic eligibility hint with a real filing obligation.
+      cards.push({
+        type: 'table',
+        title: 'Modelos applicable to you',
+        subtitle: `${confirmedItems.length} confirmed filing(s) on your AEAT calendar`,
+        columns: ['Form', 'Cadence', 'Next due', 'Days', 'Why it applies'],
+        rows: confirmedItems.slice(0, 12).map((it: any) => [
+          `Modelo ${it.code}`,
+          it.recurrenceLabel,
+          it.nextDue ?? '—',
+          it.daysUntilNext == null ? '—' : String(it.daysUntilNext),
+          (it.appliesBecause ?? []).join(', ') || '—',
+        ]),
+      });
+
+      // 8b. Candidate suggestions table — only render when candidates exist.
+      //     Travis 2026-05-18: Beckham 149/151 must surface AS candidates
+      //     until the regime is confirmed, never alongside autonomo 100/130.
+      if (candidateItems.length > 0) {
+        cards.push({
+          type: 'table',
+          title: 'Candidate suggestions — confirm your regime to lock these',
+          subtitle: 'Eligibility shapes detected from data heuristics. These are NOT filings you owe — they\'re forms you might consider after confirming your regime.',
+          columns: ['Form', 'Cadence', 'Why suggested'],
+          rows: candidateItems.slice(0, 8).map((it: any) => [
+            `Modelo ${it.code}`,
+            it.recurrenceLabel,
+            (it.appliesBecause ?? []).join(', ') || 'eligibility heuristic',
+          ]),
+        });
+      }
+
+      // 9. Beckham signals
+      if (beckham) {
+        cards.push({
+          type: 'table',
+          title: 'Beckham eligibility signals',
+          subtitle: 'Each signal inferred from your real data',
+          columns: ['Signal', 'Status', 'Confidence', 'Action'],
+          rows: beckham.signals.map((s) => [
+            s.label,
+            s.status.toUpperCase(),
+            s.confidence,
+            (s.recommendedAction ?? '—').slice(0, 90),
+          ]),
+        });
+      }
+
+      // 10. Filings on record from AEAT (when parser fires; honest empty otherwise)
+      const filingsAttempt = (aeat as any)?.attempts?.find?.((a: any) => a.endpointId === 'filings_history');
+      const filings = Array.isArray(filingsAttempt?.data?.filings) ? filingsAttempt.data.filings : [];
+      cards.push({
+        type: 'table',
+        title: 'AEAT filings on record',
+        subtitle: filings.length > 0 ? `${filings.length} declaration(s) parsed from AEAT` : 'AEAT auth-chain blocked — filings list not yet parsed',
+        columns: ['Year', 'Form'],
+        rows: filings.length > 0
+          ? filings.slice(0, 30).map((f: any) => [String(f.year), `Modelo ${f.modelo}`])
+          : [['—', 'pending']],
+      });
+
+      // ─── Diagnosis line for the agent to use ───────────────────────────
+      const aeatOk = (aeat as any)?.certAccepted === true;
+      const parsedCardsRich = filings.length > 0 || notifCount > 0 || (deudasAttempt?.data?.totalDebtEur);
+      const dataQualityNote = aeatOk && !parsedCardsRich
+        ? 'AEAT cert auth landed but the SelectorAccesos auth-chain blocked deep parsers — most AEAT cards show pending state.'
+        : 'AEAT data pulled successfully.';
+
+      return {
+        chartManifest: cards,
+        diagnostics: {
+          aeatCertAccepted:   aeatOk,
+          aeatRichDataParsed: parsedCardsRich,
+          beckhamVerdict:     beckham?.verdict.overall ?? null,
+          nextDeadline:       nextItem ? { code: nextItem.code, due: nextItem.nextDue, daysUntilNext: nextItem.daysUntilNext } : null,
+          dataQualityNote,
+        },
+      };
+    }
+
+    // ── AEAT — Calendario (engineered LangGraph) ───────────────────────────
+    case 'get_aeat_calendar': {
+      const year = typeof input.year === 'number' ? input.year : new Date().getFullYear();
+      const persons = await personsCol();
+      const tenant  = await persons.findOne(
+        { tenantId },
+        { projection: { _id: 0, certIdentity: 1, connectedIntegrations: 1 } },
+      );
+      const result = await runCalendario({
+        tenantId: tenantId as any,
+        year,
+        cert: tenant?.certIdentity ?? undefined,
+        connectedIntegrations: tenant?.connectedIntegrations ?? [],
+      });
+      return result;
+    }
+
+    case 'ask_about_calendar_item': {
+      const itemCode = String(input.item_code ?? '').trim();
+      const question = String(input.question ?? '').trim();
+      const year     = typeof input.year === 'number' ? input.year : new Date().getFullYear();
+      if (!itemCode) return { error: 'item_code is required' };
+      if (!question) return { error: 'question is required' };
+      const result = await answerCalendarItemQuestion(tenantId, year, itemCode, question);
+      return result;
+    }
+
+    // ── AEAT — Beckham eligibility (proactive advisory, no Q&A) ────────────
+    case 'check_beckham_eligibility': {
+      const taxYear = typeof input.tax_year === 'number' ? input.tax_year : new Date().getFullYear();
+      const lookback = typeof input.lookback_years === 'number' ? input.lookback_years : undefined;
+      const persons = await personsCol();
+      const tenant  = await persons.findOne(
+        { tenantId },
+        { projection: { _id: 0, certIdentity: 1, connectedIntegrations: 1 } },
+      );
+      const result = await runBeckhamEligibility({
+        tenantId: tenantId as any,
+        taxYear,
+        cert: tenant?.certIdentity ?? undefined,
+        connectedIntegrations: tenant?.connectedIntegrations ?? [],
+        lookbackYears: lookback,
+      });
+      return result;
+    }
+
+    // ── Sede ontology + graph-query tools ───────────────────────────────────
+    case 'build_personal_tax_graph': {
+      const r = await buildPersonalTaxGraph(tenantId as any);
+      return r;
+    }
+    case 'query_personal_tax_graph': {
+      const slug = String(input.slug ?? '').trim();
+      if (!slug) return { error: 'slug is required' };
+      const params = (input.params ?? {}) as Record<string, any>;
+      return await runCatalogQuery(tenantId, slug, params);
+    }
+
+    // ── Sede unified-agent query tools ──────────────────────────────────────
+    case 'get_tax_status': {
+      const r = await getTaxStatus(tenantId as any);
+      return r;
+    }
+    case 'find_next_deadlines': {
+      const year = typeof input.year === 'number' ? input.year : undefined;
+      const r = await findNextDeadlines(tenantId as any, year);
+      return r;
+    }
+    case 'engineer_modelo': {
+      const code = String(input.modelo_code ?? '').trim();
+      if (!code) return { error: 'modelo_code is required' };
+      const year    = typeof input.year === 'number' ? input.year : undefined;
+      const quarter = typeof input.quarter === 'number' ? input.quarter as 1|2|3|4 : undefined;
+      const r = await engineerModelo({ tenantId: tenantId as any, modeloCode: code, year, quarter });
+      return r;
+    }
+    case 'lookup_tax_rule': {
+      const question = String(input.question ?? '').trim();
+      if (!question) return { error: 'question is required' };
+      const language = (input.language === 'es' || input.language === 'en' || input.language === 'auto') ? input.language : 'auto';
+      const r = await lookupTaxRule({ tenantId: tenantId as any, question, language });
+      return r;
+    }
+
+    // ── AEAT — confirm tax regime (writes to consolidated profile) ─────────
+    case 'confirm_tax_regime': {
+      const regime = String(input.regime ?? '');
+      const valid = ['beckham', 'standard-irpf', 'autonomo-irpf-general', 'sociedad', 'irnr'];
+      if (!valid.includes(regime)) return { error: `regime must be one of: ${valid.join(', ')}` };
+      const evidence = typeof input.evidence === 'string' ? input.evidence : undefined;
+      const { updateProfileSection: upsec } = await import('../core/profile/profile.js');
+      await upsec(tenantId, 'fiscal', {
+        regime: regime as any,
+        regimeConfirmedAt: new Date(),
+        regimeSource: 'user',
+      } as any);
+      return {
+        ok: true,
+        regime,
+        confirmedAt: new Date().toISOString(),
+        message: `Regime recorded as "${regime}". Calendario will use this as user-confirmed evidence on the next refresh.${evidence ? ' Evidence: ' + evidence : ''}`,
+      };
+    }
+
+    // ── AEAT — Modelo 303 what-if engineered LangGraph ─────────────────────
+    case 'run_modelo_303_whatif': {
+      const now = new Date();
+      const year    = typeof input.year === 'number' ? input.year : now.getUTCFullYear();
+      const quarter = (typeof input.quarter === 'number'
+        ? input.quarter
+        : (Math.floor(now.getUTCMonth() / 3) + 1)) as 1 | 2 | 3 | 4;
+      if (quarter < 1 || quarter > 4) return { error: 'quarter must be 1-4' };
+      const result = await runModelo303WhatIf({
+        tenantId: tenantId as any,
+        period: { year, quarter },
+      });
+      return result;
+    }
+
+    case 'add_modelo_303_scenario': {
+      const now = new Date();
+      const year    = typeof input.year === 'number' ? input.year : now.getUTCFullYear();
+      const quarter = (typeof input.quarter === 'number'
+        ? input.quarter
+        : (Math.floor(now.getUTCMonth() / 3) + 1)) as 1 | 2 | 3 | 4;
+      if (quarter < 1 || quarter > 4) return { error: 'quarter must be 1-4' };
+
+      const id   = String(input.id ?? '').trim();
+      const name = String(input.name ?? '').trim();
+      if (!id)   return { error: 'id is required' };
+      if (!name) return { error: 'name is required' };
+
+      const lev = (input.levers ?? {}) as Record<string, any>;
+      const leversPatch: Record<string, any> = {};
+      if (lev.regime !== undefined)                     leversPatch.regime = lev.regime as RegimeChoice;
+      if (lev.ivaRateOverrides !== undefined)           leversPatch.ivaRateOverrides = lev.ivaRateOverrides as Record<string, IvaRate>;
+      if (lev.deductionInclusion !== undefined)         leversPatch.deductionInclusion = lev.deductionInclusion;
+      if (lev.prorrataPct !== undefined)                leversPatch.prorrataPct = lev.prorrataPct === null ? null : Number(lev.prorrataPct);
+      if (lev.periodReassignment !== undefined)         leversPatch.periodReassignment = lev.periodReassignment;
+      if (lev.modelo349OptIn !== undefined)             leversPatch.modelo349OptIn = Boolean(lev.modelo349OptIn);
+      if (lev.compensacionCuotasOverride !== undefined) leversPatch.compensacionCuotasOverride = lev.compensacionCuotasOverride === null ? null : Number(lev.compensacionCuotasOverride);
+      if (lev.verifactuMode !== undefined)              leversPatch.verifactuMode = lev.verifactuMode;
+
+      const result = await runModelo303WhatIf({
+        tenantId: tenantId as any,
+        period: { year, quarter },
+        additionalScenarios: [{
+          id,
+          name,
+          parentId: typeof input.parentId === 'string' ? input.parentId : 'baseline',
+          levers: leversPatch as any,
+        }],
       });
       return result;
     }

@@ -9,7 +9,7 @@ export async function getAgentList(tenantId: string): Promise<AgentConfig[]> {
   const col = await agentConfigsCol(tenantId);
   return col
     .find({ active: true }, { projection: { _id: 0 } })
-    .sort({ name: 1 })
+    .sort({ sortOrder: 1, name: 1 })
     .toArray() as Promise<AgentConfig[]>;
 }
 

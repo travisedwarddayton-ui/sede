@@ -49,7 +49,7 @@ async function getClient(): Promise<MongoClient> {
 // DB accessors
 // ---------------------------------------------------------------------------
 
-async function systemDb(): Promise<Db> {
+export async function systemDb(): Promise<Db> {
   return (await getClient()).db(SYSTEM_DB);
 }
 
