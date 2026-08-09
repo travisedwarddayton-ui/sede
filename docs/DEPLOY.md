@@ -86,28 +86,36 @@ Corrections applied at deploy time versus what the source comments still say:
 - `SEDE_AEAT_DRIVER_ENABLED` stays `false` until the mTLS handshake against
   `sede.agenciatributaria.gob.es` is validated with a real cert.
 
-## Known blocker — cert login cannot complete
+## The certificate is session-only — no KMS, nothing at rest
 
-`src/core/kms.ts` is deliberately fail-closed: no in-memory fallback, every
-`seal()` / `unseal()` throws unless all four `SEDE_KMS_*` vars are set and GCP
-KMS answers. As of 2026-08-09:
+**Changed 2026-08-09.** The cert path no longer persists the PKCS#12 at all.
 
-- **Billing is disabled on `sede-prod-40e578` AND on `spring-iris-316216`**, so
-  no keyring or key can be created or used. `SEDE_KMS_KEYRING` / `SEDE_KMS_KEY`
-  are left empty on purpose so the failure is a clear config error rather than a
-  confusing API error.
-- The service account `sede-app@sede-prod-40e578.iam.gserviceaccount.com` does
-  exist, and a fresh JSON key is mounted at `~/.config/sede/sede-app-sa.json`
-  (read-only into the container at `/gcloud/sede-app-sa.json`). IAM is free, so
-  that half is done and waiting.
+Why: `src/core/kms.ts` is deliberately fail-closed with no local fallback, and
+GCP KMS is unreachable on this Google account — **all five billing accounts are
+closed** (`OPEN=False`), so every project reports `billingEnabled: False` and no
+CMK can be created anywhere. Rather than weaken the envelope by wrapping the DEK
+with a key sitting on the same box as the ciphertext, the blob stopped being
+stored.
 
-Effect: the server boots fine and every page renders, because `readConfig()` is
-lazy and only runs on the first seal. The cert-login LangGraph runs
-`parse_p12 → verify_chain → extract_identity → check_validity → ocsp_check →
-sede_ping` normally and then **fails at `persist`**, where it seals the
-re-exported P12. No tenant is created.
+Where it lives now: `src/core/cert-login/session-cert-store.ts`, a
+process-local `Map` populated by the login graph's `persist` node. Read path is
+a single choke point, `getCertPfxForTenant()` in `core/aeat/mtls-client.ts`,
+which both the AEAT mTLS client and the cert-injected browser
+(`core/login/cert-browser.ts`, `core/aeat/headless-fetch.ts`) go through.
+Dropped on logout by both `/auth/logout` and `/auth/cert/logout`.
 
-To unblock:
+`contra_system.certs` keeps metadata only — NIF, tenantId, name, serial,
+issuer, validity, trust root, OCSP status. A stolen dump yields no usable
+certificate.
+
+**What this costs, and it is not small:** cert-authenticated work only runs
+while the user is signed in. No cron, no unattended refresh, nothing survives a
+container recreate. `runFullProfileRefresh` fires from the login path precisely
+because that is the only window where the cert exists. Any future scheduled
+AEAT/DEHú/TGSS pull has to be re-thought, not just re-enabled.
+
+`src/core/kms.ts` is left in the tree, correct but unwired, and marked as such
+in its header. To go back to sealed-at-rest: reopen a billing account, then
 
 ```
 gcloud beta billing projects link sede-prod-40e578 --billing-account=<ACCOUNT>
@@ -118,9 +126,16 @@ gcloud kms keys add-iam-policy-binding cert-envelope \
     --location=europe-southwest1 --keyring=sede --project=sede-prod-40e578 \
     --member=serviceAccount:sede-app@sede-prod-40e578.iam.gserviceaccount.com \
     --role=roles/cloudkms.cryptoKeyEncrypterDecrypter
-# then set in .env:  SEDE_KMS_KEYRING=sede   SEDE_KMS_KEY=cert-envelope
-sudo docker compose up -d
 ```
+
+and re-introduce `seal()` in the persist node plus `unseal()` in
+`getCertPfxForTenant`. The SA already exists and its key is already mounted at
+`~/.config/sede/sede-app-sa.json`, so only billing and the CMK are missing.
+
+Coverage: `npm run test:cert-login` (33 tests) includes
+`tests/session-cert-store.test.mjs`, which asserts the negative invariants —
+expired certs are evicted rather than returned, drop is immediate, tenants are
+isolated.
 
 ## Security posture — read before sharing the URL
 

@@ -25,7 +25,7 @@ import { parsePkcs12, extractIdentity, ParseError, type ParsedP12, type CertIden
 import { caStore, trustedRoots } from './trust-store.js';
 import { checkOcsp, type OcspResult } from './ocsp.js';
 import { sedePing, type PingResult } from './sede-ping.js';
-import { seal } from '../kms.js';
+import { putSessionCert } from './session-cert-store.js';
 import { upsertCert, findCertByNif, type StoredCert } from '../db/certs.js';
 import { personsCol } from '../db/mongo.js';
 import { getOrCreateTenant, getTenant, setOnboardingStatus } from '../tenant.js';
@@ -276,11 +276,14 @@ async function persist(s: LoginState): Promise<Update> {
       });
   const tenantId = tenant.tenantId;
 
-  // Seal the whole PKCS#12 blob (not just the key) so subsequent agent
-  // sessions can re-derive PEMs without needing the passphrase again.
-  // Use the *passphrase-stripped* representation: re-export with a fixed
-  // server-known passphrase, then KMS-seal. We do NOT store the user's
-  // passphrase anywhere.
+  // Re-export the whole PKCS#12 (not just the key) under a fixed server-known
+  // passphrase, so downstream consumers — the AEAT mTLS client and the
+  // cert-injected browser — never need the user's own passphrase. We do NOT
+  // store the user's passphrase anywhere.
+  //
+  // The re-exported blob is held in memory for the session ONLY. It is not
+  // sealed into Mongo any more: see session-cert-store.ts for the reasoning
+  // and, importantly, for what that costs (no unattended background refresh).
   const SERVER_P12_PASSPHRASE = 'sede-internal';
   const reExported = forge.pkcs12.toPkcs12Asn1(
     // node-forge's d.ts narrows this to PrivateKey<RSA>, but the runtime
@@ -291,7 +294,12 @@ async function persist(s: LoginState): Promise<Update> {
     { algorithm: '3des' },
   );
   const reExportedDer = forge.asn1.toDer(reExported).getBytes();
-  const sealedP12 = await seal(Buffer.from(reExportedDer, 'binary'));
+  putSessionCert(tenantId, {
+    nif:      id.nif,
+    der:      Buffer.from(reExportedDer, 'binary'),
+    notAfter: id.notAfter,
+    loadedAt: new Date(),
+  });
 
   const now = new Date();
   const stored: StoredCert = {
@@ -305,7 +313,6 @@ async function persist(s: LoginState): Promise<Update> {
     trustedRootFp: s.trustedRootFp ?? 'unknown',
     ocspStatus:    s.ocsp?.status === 'good' ? 'good' : s.ocsp?.status === 'no-responder' ? 'no-responder' : 'unknown',
     sedePingOk:    s.ping?.ok ?? false,
-    sealedP12,
     uploadedAt:    existing?.uploadedAt ?? now,
     lastVerifiedAt: now,
   };

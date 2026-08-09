@@ -1,6 +1,13 @@
 /**
  * Sede KMS — envelope encryption for sensitive blobs (digital certs, P12 keys).
  *
+ * ⚠️ CURRENTLY UNWIRED (2026-08-09). Nothing imports this module. The cert
+ * path no longer persists the PKCS#12 at all — it is held in process memory
+ * for the session only, in src/core/cert-login/session-cert-store.ts. This
+ * file is kept intact, not deleted, because it is the correct implementation
+ * to re-wire if a GCP billing account is ever reopened and a CMK provisioned;
+ * see docs/DEPLOY.md. Do not assume it runs.
+ *
  * Pattern: per-blob random 256-bit DEK encrypts the payload with AES-256-GCM.
  * The DEK itself is wrapped by a Google Cloud KMS symmetric CMK and the wrapped
  * blob is stored alongside the ciphertext. Decryption fetches the wrapped DEK

@@ -174,7 +174,7 @@ async function fetch_all_endpoints(s: S): Promise<U> {
         waitForSelector: waitMap,
       });
     } catch (err: any) {
-      // Headless layer itself failed (browserless down, KMS unseal error…).
+      // Headless layer itself failed (browserless down, no warm session cert…).
       // Record a row per endpoint so the dashboard shows what was attempted.
       const fetchedAt = new Date().toISOString();
       const msg = String(err?.message ?? err).slice(0, 300);

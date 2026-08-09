@@ -58,6 +58,7 @@ import {
   AddressConflictError,
 } from './core/auth.js';
 import { attachCertLoginRoutes } from './server/cert-login.js';
+import { dropSessionCert } from './core/cert-login/session-cert-store.js';
 import { getCredentialSchema, getGenericApiKeySchema, getCredentialFields } from './integrations/credential-schemas.js';
 import { saveCredentials, loadCredentials, deleteCredentials } from './core/integration-credentials.js';
 import { INTEGRATION_CATALOG } from './integrations/registry.js';
@@ -313,6 +314,10 @@ app.get('/auth/google/callback', async (req, res) => {
 
 // Logout
 app.get('/auth/logout', (req, res) => {
+  // The PKCS#12 is session-only (see core/cert-login/session-cert-store.ts) —
+  // drop it here too, not just on the /auth/cert/logout route.
+  const tenantId = (req.session as any)?.user?.tenantId;
+  if (tenantId) dropSessionCert(tenantId);
   req.session.destroy((err) => {
     if (err) console.error('[auth/logout] Session destroy error:', err.message);
     res.redirect('/');

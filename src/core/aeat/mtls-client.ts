@@ -2,15 +2,20 @@
  * Cert-authenticated HTTP client for AEAT sede portal.
  *
  * Flow:
- *   1. Look up the user's StoredCert by tenantId
- *   2. Unseal the PKCS#12 from GCP KMS into raw DER bytes
- *   3. Pass to Node's https module via `pfx` + `passphrase` so the mTLS
+ *   1. Read the tenant's warm PKCS#12 out of the session cert store
+ *   2. Pass to Node's https module via `pfx` + `passphrase` so the mTLS
  *      handshake against sede.agenciatributaria.gob.es succeeds with the
  *      user's real cert.
  *
  * The P12 was re-exported at cert-login time with a known server-side
  * passphrase ('sede-internal') so we don't need to store the user's
  * original passphrase. See src/core/cert-login/graph.ts persist step.
+ *
+ * ⚠️ The cert is session-only — it is never written to Mongo or disk (see
+ * src/core/cert-login/session-cert-store.ts). Every entry point here is
+ * therefore only usable while the user is signed in. There is no path that
+ * resurrects a cert for a cron or a cold start; treat the "no warm
+ * certificate" error as an expected state and ask the user to sign in.
  *
  * Every request uses a fresh `https.Agent` — we don't pool, because the
  * driver runs at most once per login + manual refresh, and keeping sockets
@@ -20,8 +25,7 @@
 
 import { request as httpsRequest, Agent } from 'node:https';
 import type { IncomingHttpHeaders } from 'node:http';
-import { certsCol } from '../db/certs.js';
-import { unseal } from '../kms.js';
+import { getSessionCert, clearSessionCerts } from '../cert-login/session-cert-store.js';
 
 const SERVER_P12_PASSPHRASE = 'sede-internal';
 
@@ -53,28 +57,28 @@ export interface AeatRawResponse {
 }
 
 /**
- * Look up the tenant's cert, unseal it, return the DER bytes ready for mTLS.
- * Caches the unsealed buffer in-memory for the lifetime of the process —
- * KMS unwrap is cheap but isn't free.
+ * Return the tenant's PKCS#12 DER bytes, ready for mTLS.
+ *
+ * The store is populated by the cert-login graph and lives in process memory
+ * only, so "missing" means the user is not signed in with their certificate
+ * right now — not that something is broken. Kept `async` because every caller
+ * awaits it and the previous KMS-backed implementation was.
  */
-const unsealedCertCache = new Map<string, Buffer>();
-
 export async function getCertPfxForTenant(tenantId: string): Promise<Buffer> {
-  const cached = unsealedCertCache.get(tenantId);
-  if (cached) return cached;
-  const col = await certsCol();
-  const stored = await col.findOne({ tenantId });
-  if (!stored) {
-    throw new Error(`[aeat] no cert on file for tenant ${tenantId} — cannot mTLS to sede`);
+  const hit = getSessionCert(tenantId);
+  if (!hit) {
+    throw new Error(
+      `[aeat] no warm certificate for tenant ${tenantId} — the P12 is session-only ` +
+      `and is never persisted. The user must sign in at /auth/cert before any ` +
+      `cert-authenticated fetch can run.`,
+    );
   }
-  const der = await unseal(stored.sealedP12);
-  unsealedCertCache.set(tenantId, der);
-  return der;
+  return hit.der;
 }
 
-/** Test-only — invalidate the unsealed cert cache. */
+/** Test-only — drop every warm session cert. */
 export function __resetAeatCertCacheForTests(): void {
-  unsealedCertCache.clear();
+  clearSessionCerts();
 }
 
 /**

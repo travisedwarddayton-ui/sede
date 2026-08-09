@@ -9,16 +9,21 @@
  *   GET  /auth/cert/status          — returns { authenticated: bool } for the UI.
  *   POST /auth/cert/logout          — clears the session.
  *
- * The PKCS#12 blob and the user's passphrase live only in memory for the
- * duration of the request — Multer's memoryStorage holds the buffer, the
- * graph processes it, and once the StoredCert is sealed via KMS we drop
- * references and let GC collect.
+ * The user's passphrase lives only in memory for the duration of the request —
+ * Multer's memoryStorage holds the uploaded buffer, the graph processes it,
+ * then we drop references and let GC collect. The passphrase is never stored.
+ *
+ * The PKCS#12 itself is re-exported under a server-known passphrase and kept
+ * in the process-local session cert store for as long as the user is signed
+ * in; it is never written to Mongo or disk. Logging out drops it immediately.
+ * See src/core/cert-login/session-cert-store.ts.
  */
 
 import { Router, type Express, type Request, type Response } from 'express';
 import multer from 'multer';
 import { runCertLoginStream, type LoginEvent } from '../core/cert-login/graph.js';
 import { runPassphraseHint } from '../core/cert-login/passphrase-hint-graph.js';
+import { dropSessionCert } from '../core/cert-login/session-cert-store.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -130,6 +135,10 @@ export function attachCertLoginRoutes(app: Express): void {
   // Logout
   // ---------------------------------------------------------------------------
   router.post('/cert/logout', (req: Request, res: Response) => {
+    // Drop the warm PKCS#12 before the session goes, so the material does not
+    // outlive the sign-in even by a process tick.
+    const tenantId = (req.session as any)?.user?.tenantId;
+    if (tenantId) dropSessionCert(tenantId);
     req.session.destroy((err) => {
       if (err) {
         res.status(500).json({ error: 'logout-failed' });
