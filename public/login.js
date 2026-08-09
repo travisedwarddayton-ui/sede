@@ -164,8 +164,37 @@
     }
 
     if (finalResult && finalResult.ok) {
-      submit.textContent = 'Signed in. Redirecting…';
-      location.href = '/dashboard.html';
+      // The graph succeeded, but "succeeded" only means the SERVER has a
+      // session. If this browser did not keep the cookie, redirecting sends
+      // the user to /dashboard.html, requireAuth bounces them back here, and
+      // they see an infinite loop with no explanation — which is exactly the
+      // bug that cost us a day. Confirm the session actually round-trips from
+      // THIS browser before navigating, and if it does not, say so plainly.
+      submit.textContent = 'Verifying session…';
+      let confirmed = false;
+      try {
+        const check = await fetch('/auth/cert/status', {
+          credentials: 'same-origin',
+          cache:       'no-store',
+        });
+        confirmed = check.ok && (await check.json()).authenticated === true;
+      } catch { /* treat as unconfirmed */ }
+
+      if (confirmed) {
+        submit.textContent = 'Signed in. Redirecting…';
+        location.href = '/dashboard.html';
+        return;
+      }
+
+      showError(
+        'Your certificate was accepted, but this browser did not keep the session cookie, '
+        + 'so signing in cannot complete. This is a browser setting, not a problem with your '
+        + 'certificate. Check that cookies are allowed for this site, turn off Private '
+        + 'Browsing or any content blocker for it, then try again.',
+      );
+      progress.hidden    = true;
+      submit.disabled    = false;
+      submit.textContent = 'Sign in';
       return;
     }
     // Non-ok result: surface the failing node's message if any.

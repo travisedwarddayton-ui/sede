@@ -9,8 +9,38 @@
 <body>
   <div class="login-page">
     <div class="login-card cert-card">
-      <div class="login-logo">Sede</div>
-      <div class="login-tagline">Sign in with your Spanish digital certificate</div>
+
+      <div class="login-logo">
+        <!-- The Plumbus. Grumbo, floob, dinglebop, chumble. Everyone has one,
+             nobody explains what it does or how it is made, which is the most
+             honest thing anyone has ever said about Spanish tax filing.
+             One markup, two looks: the custom properties below are re-pointed
+             by .authcard in style.css, so the chrome copy is brand-blue and
+             this one keeps its own palette. -->
+        <svg class="brandmark" viewBox="0 0 64 80" role="img" aria-label="Plumbus">
+          <!-- dinglebop: the handle off the grumbo -->
+          <path d="M50 44c6.5-1.2 10.6 3.4 9.5 8.4-1 4.6-5.7 6.9-9.3 5.6"
+                fill="none" stroke="var(--pl-line)" stroke-width="4.6" stroke-linecap="round"/>
+          <!-- chumble: the stubs underneath -->
+          <rect x="24.5" y="66" width="5" height="9" rx="2.5" fill="var(--pl-line)"/>
+          <rect x="34.5" y="66" width="5" height="9" rx="2.5" fill="var(--pl-line)"/>
+          <!-- grumbo -->
+          <path d="M32 16c-5.5 0-9 3.4-9 7.6 0 2.6.9 4.2.9 6.1 0 2.2-1.4 3.4-3.6 5C16 38.6 12 45.6 12 53.4 12 64.2 20.9 72 32 72s20-7.8 20-18.6c0-7.8-4-14.8-8.3-18.7-2.2-1.6-3.6-2.8-3.6-5 0-1.9.9-3.5.9-6.1C41 19.4 37.5 16 32 16z"
+                fill="var(--pl-body)" fill-opacity="var(--pl-body-op)"
+                stroke="var(--pl-line)" stroke-width="2.4" stroke-linejoin="round"/>
+          <!-- lumps, of which there are various, located all over the grumbo -->
+          <circle cx="23.5" cy="52" r="3"   fill="var(--pl-line)" fill-opacity=".38"/>
+          <circle cx="38"   cy="58" r="2.3" fill="var(--pl-line)" fill-opacity=".30"/>
+          <circle cx="29"   cy="62" r="1.7" fill="var(--pl-line)" fill-opacity=".24"/>
+          <!-- floob -->
+          <ellipse cx="32" cy="14" rx="9.5" ry="6"
+                   fill="var(--pl-floob)" fill-opacity="var(--pl-floob-op)"
+                   stroke="var(--pl-line)" stroke-width="2.4"/>
+        </svg>
+        <span>Sede</span>
+      </div>
+
+      <p class="login-tagline">Sign in with your Spanish digital certificate</p>
 
       <div id="error-banner" class="login-error" style="display:none"></div>
 
@@ -50,14 +80,14 @@
         <li data-node="extract_identity" ><span class="dot"></span><span class="label">Read identity (NIF)</span><span class="msg"></span></li>
         <li data-node="check_validity"   ><span class="dot"></span><span class="label">Check validity dates</span><span class="msg"></span></li>
         <li data-node="ocsp_check"       ><span class="dot"></span><span class="label">Check revocation status (OCSP)</span><span class="msg"></span></li>
-        <li data-node="sede_ping"        ><span class="dot"></span><span class="label">Test against live sede (DEHU)</span><span class="msg"></span></li>
-        <li data-node="persist"          ><span class="dot"></span><span class="label">Seal cert in KMS keystore</span><span class="msg"></span></li>
+        <li data-node="sede_ping"        ><span class="dot"></span><span class="label">Test against live sede (DEHú)</span><span class="msg"></span></li>
+        <li data-node="persist"          ><span class="dot"></span><span class="label">Hold certificate for this session</span><span class="msg"></span></li>
         <li data-node="establish_session"><span class="dot"></span><span class="label">Open Sede session</span><span class="msg"></span></li>
       </ul>
 
       <div class="cert-footnote">
-        Your certificate is encrypted with envelope encryption (per-blob AES-256-GCM
-        keys wrapped by Google Cloud KMS) before storage. The passphrase you enter
+        Your certificate stays in memory for this session only. It is never written
+        to disk or to the database, and signing out discards it. The passphrase
         never leaves the upload request.
       </div>
     </div>

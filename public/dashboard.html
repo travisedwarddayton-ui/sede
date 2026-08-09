@@ -3,22 +3,42 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Contra</title>
+  <title>Sede</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <div class="app">
+  <div class="app" id="app">
 
-    <!-- Sidebar -->
-    <aside class="sidebar">
+    <!-- Drawer scrim. Only paints below 760px; see the BRI system layer. -->
+    <div class="backdrop" id="backdrop"></div>
+
+    <!-- Sidebar. Same markup on desktop and phone — on a phone CSS slides it
+         off-canvas and the hamburger below brings it back, so there is one
+         navigation to maintain rather than a phone-only copy of it. -->
+    <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
-        <div class="sidebar-logo">Contra</div>
+        <svg class="brandmark" viewBox="0 0 64 80" role="img" aria-label="Plumbus">
+          <path d="M50 44c6.5-1.2 10.6 3.4 9.5 8.4-1 4.6-5.7 6.9-9.3 5.6"
+                fill="none" stroke="var(--pl-line)" stroke-width="4.6" stroke-linecap="round"/>
+          <rect x="24.5" y="66" width="5" height="9" rx="2.5" fill="var(--pl-line)"/>
+          <rect x="34.5" y="66" width="5" height="9" rx="2.5" fill="var(--pl-line)"/>
+          <path d="M32 16c-5.5 0-9 3.4-9 7.6 0 2.6.9 4.2.9 6.1 0 2.2-1.4 3.4-3.6 5C16 38.6 12 45.6 12 53.4 12 64.2 20.9 72 32 72s20-7.8 20-18.6c0-7.8-4-14.8-8.3-18.7-2.2-1.6-3.6-2.8-3.6-5 0-1.9.9-3.5.9-6.1C41 19.4 37.5 16 32 16z"
+                fill="var(--pl-body)" fill-opacity="var(--pl-body-op)"
+                stroke="var(--pl-line)" stroke-width="2.4" stroke-linejoin="round"/>
+          <circle cx="23.5" cy="52" r="3"   fill="var(--pl-line)" fill-opacity=".38"/>
+          <circle cx="38"   cy="58" r="2.3" fill="var(--pl-line)" fill-opacity=".30"/>
+          <circle cx="29"   cy="62" r="1.7" fill="var(--pl-line)" fill-opacity=".24"/>
+          <ellipse cx="32" cy="14" rx="9.5" ry="6"
+                   fill="var(--pl-floob)" fill-opacity="var(--pl-floob-op)"
+                   stroke="var(--pl-line)" stroke-width="2.4"/>
+        </svg>
+        <div class="sidebar-logo">Sede</div>
         <span class="sidebar-beta">Beta</span>
       </div>
 
       <div class="sidebar-section">Agents</div>
       <div class="agent-list" id="agent-list">
-        <div class="agent-list-empty">Loading agents...</div>
+        <div class="agent-list-empty">Loading agents…</div>
       </div>
 
       <div class="sidebar-footer">
@@ -35,10 +55,34 @@
 
     <!-- Main -->
     <main class="main" id="main-area">
+      <!-- Phone-only bar. Desktop has no global header because each agent view
+           renders its own; a second one would double up. -->
+      <div class="topbar">
+        <button class="navtoggle" id="navtoggle" type="button"
+                aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false"><span></span></button>
+        <div class="tb-brand">
+          <svg class="brandmark" viewBox="0 0 64 80" role="img" aria-label="Plumbus">
+            <path d="M50 44c6.5-1.2 10.6 3.4 9.5 8.4-1 4.6-5.7 6.9-9.3 5.6"
+                  fill="none" stroke="var(--pl-line)" stroke-width="4.6" stroke-linecap="round"/>
+            <rect x="24.5" y="66" width="5" height="9" rx="2.5" fill="var(--pl-line)"/>
+            <rect x="34.5" y="66" width="5" height="9" rx="2.5" fill="var(--pl-line)"/>
+            <path d="M32 16c-5.5 0-9 3.4-9 7.6 0 2.6.9 4.2.9 6.1 0 2.2-1.4 3.4-3.6 5C16 38.6 12 45.6 12 53.4 12 64.2 20.9 72 32 72s20-7.8 20-18.6c0-7.8-4-14.8-8.3-18.7-2.2-1.6-3.6-2.8-3.6-5 0-1.9.9-3.5.9-6.1C41 19.4 37.5 16 32 16z"
+                  fill="var(--pl-body)" fill-opacity="var(--pl-body-op)"
+                  stroke="var(--pl-line)" stroke-width="2.4" stroke-linejoin="round"/>
+            <ellipse cx="32" cy="14" rx="9.5" ry="6"
+                     fill="var(--pl-floob)" fill-opacity="var(--pl-floob-op)"
+                     stroke="var(--pl-line)" stroke-width="2.4"/>
+          </svg>
+          <span>Sede</span>
+        </div>
+        <div class="tb-spacer"></div>
+        <div class="tb-avatar" id="tb-avatar">·</div>
+      </div>
+
       <div class="empty-state" id="empty-state">
         <div style="font-size:40px">✦</div>
-        <h2>Welcome to Contra</h2>
-        <p>Select an agent from the sidebar to get started, or connect integrations to unlock more agents.</p>
+        <h2>Welcome to Sede</h2>
+        <p>Pick an agent to start, or connect a source to unlock more.</p>
       </div>
     </main>
 
@@ -62,7 +106,7 @@
     <div class="modal" style="max-width:640px">
       <div class="modal-header" style="padding-bottom:0">
         <div class="modal-title">Integrations</div>
-        <div class="modal-subtitle">Connect your data sources to unlock agents.</div>
+        <div class="modal-subtitle">Connect your sources to unlock agents.</div>
       </div>
       <div class="modal-body" id="integration-modal-body"></div>
       <div class="modal-footer">
@@ -71,10 +115,43 @@
     </div>
   </div>
 
-  <!-- Chart.js — used by the chart-card renderer to draw inline interactive
-       charts the agent emits via the `chart` tool. CDN keeps the build
-       simple; bundle if/when we move to a build step. v4 supports
-       hovers, tooltips, animations — "sexy" defaults out of the box. -->
+  <script>
+  // Mobile left drawer. Ported from BRI's base.html: the nav is the same markup
+  // as the desktop sidebar, slid off-canvas by CSS. Closing on link-tap matters
+  // most — picking an agent should reveal it, not leave the drawer covering it.
+  (function () {
+    var app = document.getElementById('app'),
+        btn = document.getElementById('navtoggle'),
+        bd  = document.getElementById('backdrop'),
+        sb  = document.getElementById('sidebar');
+    if (!app || !btn) return;
+    function set(open) {
+      app.classList.toggle('nav-open', open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      document.body.style.overflow = open ? 'hidden' : '';
+    }
+    btn.addEventListener('click', function () { set(!app.classList.contains('nav-open')); });
+    bd.addEventListener('click', function () { set(false); });
+    sb.addEventListener('click', function (e) {
+      if (e.target.closest('.agent-item, .agent-child, .sidebar-action')) set(false);
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') set(false); });
+    addEventListener('resize', function () { if (innerWidth > 760) set(false); });
+
+    // Initial in the phone bar's avatar. app.js fetches /api/me too, but it
+    // owns the dashboard render and this bar exists before that resolves;
+    // reading it here keeps the two independent.
+    fetch('/api/me', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (me) {
+        var el = document.getElementById('tb-avatar');
+        if (el && me && me.name) el.textContent = me.name.trim().charAt(0).toUpperCase();
+      })
+      .catch(function () { /* the bar is chrome; a missing initial is not an error */ });
+  })();
+  </script>
+
+  <!-- Chart.js — used by the chart-card renderer for the charts agents emit. -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <script src="/app.js"></script>
 </body>
