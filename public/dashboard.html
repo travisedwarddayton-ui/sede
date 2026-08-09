@@ -956,10 +956,12 @@
       return { cls: n.daysLeft <= 3 ? 'today' : 'live', text: n.daysLeft + ' days left' };
     }
 
+    var NOTIFS = [];
+
     function notifRow(n) {
       var c = clockLabel(n);
       return ''
-        + '<li class="notif notif--' + c.cls + '">'
+        + '<li class="notif notif--' + c.cls + '" data-notif="' + esc(n.id) + '" role="button" tabindex="0">'
         +   '<div class="notif-clock"><span class="notif-clock-v">' + esc(c.text) + '</span>'
         +     '<span class="notif-clock-d">served ' + esc(n.servedAt)
         +       (n.clockSource === 'derived' ? ' · derived' : '') + '</span></div>'
@@ -968,7 +970,44 @@
         +     '<p class="notif-meta">' + esc(n.emisor || n.source.toUpperCase())
         +       ' · made available ' + esc(n.date) + '</p>'
         +   '</div>'
+        +   '<span class="notif-go" aria-hidden="true">›</span>'
         + '</li>';
+    }
+
+    /**
+     * One notification, opened. The clock leads again because it is still the
+     * only decision this screen supports; everything else is identification and
+     * provenance. `bodySnippet` is whatever the portal parser captured — often
+     * nothing — so it is shown when present and honestly absent when not,
+     * rather than rendered as an empty body that looks like an empty message.
+     */
+    function renderNotifDetail(id) {
+      var n = NOTIFS.filter(function (x) { return x.id === id; })[0];
+      if (!n) return;
+      var c = clockLabel(n);
+      host.className = 'drill';
+      host.innerHTML = ''
+        + '<div class="drill-head">'
+        +   '<button class="drill-back" id="notif-back" type="button">‹ Notifications</button>'
+        +   '<h1>' + esc(n.subject) + '</h1>'
+        + '</div>'
+        + '<section class="pcard">'
+        +   '<div class="prow"><span class="pk">Clock</span><span class="pv notif--' + c.cls + '">'
+        +     esc(c.text) + '</span></div>'
+        +   '<div class="prow"><span class="pk">Deemed served</span><span class="pv">' + esc(n.servedAt)
+        +     (n.clockSource === 'derived'
+                ? ' <span class="pnote">derived from the date it was made available, not stated by the portal</span>'
+                : ' <span class="pnote">stated by the portal</span>') + '</span></div>'
+        +   '<div class="prow"><span class="pk">Made available</span><span class="pv">' + esc(n.date) + '</span></div>'
+        +   '<div class="prow"><span class="pk">From</span><span class="pv">' + esc(n.emisor || n.source.toUpperCase()) + '</span></div>'
+        +   '<div class="prow"><span class="pk">Status</span><span class="pv">' + esc(n.status) + '</span></div>'
+        + '</section>'
+        + '<section class="pcard"><h2>Content</h2>'
+        +   (n.bodySnippet
+              ? '<p class="notif-body-text">' + esc(n.bodySnippet) + '</p>'
+              : '<p class="drill-empty-sub">The portal listing does not carry the body. Open it at '
+                + 'the source to read the full notification.</p>')
+        + '</section>';
     }
 
     function renderNotifications() {
@@ -980,6 +1019,7 @@
         .then(function (d) {
           var items = (d && d.items) || [];
           var body;
+          NOTIFS = items;
           if (items.length) {
             body = '<ul class="notif-list">' + items.map(notifRow).join('') + '</ul>';
           } else if (d.connected) {
@@ -1018,6 +1058,9 @@
       if (back) { (back.textContent.indexOf('Tasks') > -1 ? renderAgents : renderAlerts)(); return; }
       var nf = e.target.closest('#notif-fetch');
       if (nf) { runFetch(nf); return; }
+      if (e.target.closest('#notif-back')) { renderNotifications(); return; }
+      var row = e.target.closest('[data-notif]');
+      if (row) { renderNotifDetail(row.getAttribute('data-notif')); return; }
       var act = e.target.closest('[data-act]');
       if (act) {
         e.stopPropagation();                    // the DEHú card is itself a button

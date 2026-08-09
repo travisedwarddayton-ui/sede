@@ -3028,3 +3028,11 @@ details.alert-rule > p { font-size: 12.5px; color: var(--muted); line-height: 1.
   max-width: min(86%, 560px); overflow-wrap: anywhere; word-break: break-word;
 }
 .chat-messages { padding-right: 14px; }
+
+/* Notification rows are openable. */
+.notif[data-notif] { cursor: pointer; }
+.notif[data-notif]:hover { border-color: #c9d3e6; box-shadow: 0 6px 20px rgba(11,27,58,.07); }
+.notif[data-notif]:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.notif-go { margin-left: auto; color: var(--muted); font-size: 20px; align-self: center; }
+.notif-body-text { font-size: 14px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; }
+@media (max-width: 760px) { .notif-go { display: none; } }
