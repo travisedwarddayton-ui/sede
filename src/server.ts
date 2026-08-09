@@ -1350,7 +1350,24 @@ app.post('/api/chat', requireAuthApi, async (req, res) => {
       ingestionBlock = describeIngestionForAgentPrompt(state);
     }
 
-    const promptExtras = [ragBlock, ingestionBlock].filter(Boolean).join('\n\n');
+    // Profile grounding. The stored system prompt is built at provision time
+    // and only ever knew the tenant's NAME, so agents opened every session
+    // knowing nothing and asked the user for facts the profile was already
+    // holding. Read it fresh per request — the profile changes on every login,
+    // so baking this into the persisted prompt would freeze it.
+    let groundingBlock = '';
+    try {
+      const [{ buildGroundingBlock }, { getProfile }] = await Promise.all([
+        import('./core/agents/grounding.js'),
+        import('./core/profile/profile.js'),
+      ]);
+      groundingBlock = buildGroundingBlock(await getProfile(tenantId) as any);
+    } catch (err: any) {
+      // Non-fatal: an agent with less context is worse, not broken.
+      console.warn(`[api/chat] grounding skipped: ${String(err?.message ?? err)}`);
+    }
+
+    const promptExtras = [groundingBlock, ragBlock, ingestionBlock].filter(Boolean).join('\n\n');
     const augmentedAgentConfig = promptExtras
       ? { ...agentConfig, systemPrompt: `${agentConfig.systemPrompt}\n\n${promptExtras}` }
       : agentConfig;

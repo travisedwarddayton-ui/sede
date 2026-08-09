@@ -1,0 +1,127 @@
+/**
+ * What Sede already knows about this user, written for the agent.
+ *
+ * The problem this solves: `buildSystemPrompt(tenant)` in the provisioner only
+ * ever received the tenant's NAME, so every conversation started with an agent
+ * that knew nothing and therefore asked. Meanwhile the profile document held
+ * the NIF, the certificate, the candidate filer kinds, the applicable modelos
+ * and which sources are connected. Asking a user for something the system is
+ * already holding is the rudest thing an assistant can do.
+ *
+ * Injected at CHAT time rather than provision time on purpose. Agent configs
+ * are persisted at provision; the profile changes every login. Baking the
+ * grounding into the stored prompt would freeze it at whatever was true the
+ * day the tenant was created.
+ *
+ * Two hard rules govern what goes in here:
+ *
+ *   1. Only facts. Every line is read from the profile or the graph. Nothing
+ *      is inferred into a statement of fact — a candidate stays labelled a
+ *      candidate, and "unknown" is written as unknown rather than omitted.
+ *      An omitted unknown reads as absence of a problem.
+ *
+ *   2. Unknowns are stated WITH the action that would settle them, so the
+ *      agent can tell the user what to connect instead of interrogating them.
+ */
+
+import type { UserProfile } from '../profile/types.js';
+
+/** What actually settles each gap, so the agent never has to guess or ask. */
+const RESOLVER: Record<string, string> = {
+  regime:  'connect AEAT (datos censales is authoritative for the regime)',
+  sources: 'connect the relevant portal under Integrations',
+};
+
+function fmtDate(d: unknown): string | null {
+  if (!d) return null;
+  const dt = new Date(d as any);
+  return Number.isNaN(dt.getTime()) ? null : dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Returns a prompt block, or '' when there is genuinely nothing to say (which
+ * should only happen before the first cert login).
+ */
+export function buildGroundingBlock(profile: UserProfile | null): string {
+  if (!profile) return '';
+
+  const id = (profile as any).identity ?? {};
+  const fi = (profile as any).fiscal ?? {};
+  const src = (profile as any).sources ?? {};
+
+  const known: string[] = [];
+  const unknown: string[] = [];
+
+  // ── Identity ──────────────────────────────────────────────────────────
+  if (id.fullName) known.push(`Full name: ${id.fullName}`);
+  if (id.nif) {
+    // A NIF beginning X/Y/Z is a NIE — a foreign national resident in Spain.
+    // Worth stating because it changes which questions are even relevant
+    // (Beckham, Modelo 720, residency, permit renewals).
+    const isNie = /^[XYZ]/i.test(String(id.nif));
+    known.push(`Tax ID: ${id.nif}${isNie ? ' (a NIE — foreign national resident in Spain)' : ''}`);
+  }
+  const notAfter = fmtDate(id.certIdentity?.notAfter);
+  if (notAfter) {
+    known.push(`Digital certificate: issued by ${id.certIdentity?.issuerCN ?? 'an unknown CA'}, valid until ${notAfter}`);
+  }
+
+  // ── Fiscal ────────────────────────────────────────────────────────────
+  const regime = fi.regime && fi.regime !== 'unknown' ? String(fi.regime) : null;
+  if (regime) {
+    known.push(`Tax regime: ${regime} (confirmed — do NOT ask the user to confirm it again)`);
+  } else {
+    unknown.push(`Tax regime — NOT READ YET. To settle it: ${RESOLVER.regime}.`);
+  }
+
+  const filerKinds: string[] = Array.isArray(fi.filerKinds) ? fi.filerKinds : [];
+  const candidateKinds: string[] = Array.isArray(fi.candidateFilerKinds) ? fi.candidateFilerKinds : [];
+  if (filerKinds.length) known.push(`Filer kinds (established): ${filerKinds.join(', ')}`);
+  else if (candidateKinds.length) {
+    known.push(`Filer kinds: none established. Inferred CANDIDATES only, not confirmed: ${candidateKinds.join(', ')}`);
+  }
+
+  const modelos: any[] = Array.isArray(fi.applicableModelos) && fi.applicableModelos.length
+    ? fi.applicableModelos
+    : (Array.isArray(fi.candidateModelos) ? fi.candidateModelos : []);
+  if (modelos.length) {
+    const label = fi.applicableModelos?.length ? 'Applicable modelos' : 'Candidate modelos (unconfirmed)';
+    known.push(`${label}: ${modelos.map((m: any) => m.code ?? m).join(', ')}`);
+  }
+
+  if (fi.beckhamVerdict) {
+    known.push(`Beckham (Art. 93 LIRPF) assessment: ${fi.beckhamVerdict}`
+      + (fi.beckhamConfidence ? ` at ${fi.beckhamConfidence} confidence` : '')
+      + '. This is a heuristic, NOT an election — only a Modelo 149 filing or AEAT can confirm.');
+  }
+
+  // ── Sources ───────────────────────────────────────────────────────────
+  const ALL = ['aeat', 'dehu', 'segsocial', 'dgt', 'ajuntament', 'holded'];
+  const connected = ALL.filter((k) => src?.[k]?.connected);
+  const missing   = ALL.filter((k) => !src?.[k]?.connected);
+  known.push(connected.length
+    ? `Connected sources: ${connected.join(', ')}`
+    : 'Connected sources: none. Everything below is from the certificate alone.');
+  if (missing.length) {
+    unknown.push(`Not connected: ${missing.join(', ')}. Anything those systems hold is unread — `
+      + 'say so plainly rather than implying it is absent.');
+  }
+
+  return [
+    'WHAT SEDE ALREADY KNOWS ABOUT THIS USER (read from their profile just now):',
+    ...known.map((k) => `  • ${k}`),
+    '',
+    'GAPS — these are UNREAD, not empty:',
+    ...unknown.map((u) => `  • ${u}`),
+    '',
+    'HOW TO USE THIS:',
+    '  • NEVER ask the user for anything listed above as known. You have it.',
+    '  • NEVER open a conversation with a question. Answer what was asked.',
+    '  • When something above is a GAP and the answer genuinely depends on it, do not',
+    '    interrogate the user. Answer for the general case, say in one clause which',
+    '    assumption you used, and name the one action that would settle it.',
+    '  • A candidate is not a fact. Never state an inferred filer kind or a heuristic',
+    '    verdict as though it were confirmed.',
+    '  • Unread is not the same as nothing. Never let "not connected" read as "you have none".',
+  ].join('\n');
+}
