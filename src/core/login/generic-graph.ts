@@ -95,7 +95,30 @@ async function navigate_entry(s: S): Promise<U> {
       ? { [cfg.entryUrl]: async (page: any) => clickClaveCertTile(page, cfg) }
       : undefined,
     certAcceptedDetector: (finalUrl, html) => detectAuthenticatedProven(finalUrl, html, cfg, s.ownNif),
-  }).catch(() => [] as CapturedPage[]);
+  }).catch((err: any) => {
+    /**
+     * This used to be `.catch(() => [])`, which threw away the only evidence
+     * there was.
+     *
+     * Everything that can go wrong BEFORE a page is opened lands here: no warm
+     * certificate in the session store, a P12 the context refuses, Chromium
+     * failing to launch. All of it became an empty page list, and an empty page
+     * list fell through buildLoginSummary to "the portal did not accept the
+     * certificate" — a sentence about a portal that was never contacted. The
+     * user was told their certificate had been refused when the run never
+     * started, and nothing was logged either.
+     *
+     * Now the reason is kept and surfaced as a synthetic page, so the summary
+     * can say what actually happened and the log names it.
+     */
+    const reason = String(err?.message ?? err).split('\n')[0].slice(0, 300);
+    console.log(`[login/${cfg.system}] cert fetch threw before any page was opened :: ${reason}`);
+    return [{
+      url: cfg.entryUrl, finalUrl: cfg.entryUrl, status: 0, ok: false, title: '',
+      certAccepted: false, htmlExcerpt: '', links: [], text: '', durationMs: 0,
+      error: `never started: ${reason}`,
+    }] as CapturedPage[];
+  });
 
   const entryPages = allPages.slice(0, 1);
   const dataPages  = allPages.slice(1);

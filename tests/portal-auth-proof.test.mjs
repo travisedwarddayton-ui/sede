@@ -49,3 +49,57 @@ describe('every portal is protected, not just the one that failed', () => {
     assert.equal(detectAuthenticatedProven('https://x/', page, cfg, NIF), false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// What a failed read is allowed to claim
+// ---------------------------------------------------------------------------
+
+/**
+ * The bug these pin: `generic-graph` swallowed every pre-flight error with
+ * `.catch(() => [])`, and `buildLoginSummary` had no branch for an empty page
+ * list. An aborted run — most often "the session ended so there is no warm
+ * certificate" — fell through to "cert NOT accepted. Login failed.", telling
+ * the user a portal had refused their certificate when nothing was contacted.
+ *
+ * Four outcomes, four different claims. Conflating any two of them puts a false
+ * cause on the screen, and the fixes for them are not the same.
+ */
+const page = (o) => ({
+  url: 'https://portal.example/', finalUrl: 'https://portal.example/', status: 0, ok: false,
+  title: '', certAccepted: false, htmlExcerpt: '', links: [], text: '', durationMs: 1, ...o,
+});
+
+describe('a failed read never claims more than it knows', () => {
+  test('nothing attempted is not a refusal', async () => {
+    const { buildLoginSummary } = await import('../src/core/login/primitives.ts');
+    for (const pages of [[], [page({ error: 'never started: no warm certificate for tenant' })]]) {
+      const { summary, notes } = buildLoginSummary('dehu', pages);
+      assert.match(summary, /never started/);
+      assert.ok(!/did not accept|NOT accepted/i.test(summary),
+        'an unattempted read claimed the certificate was refused');
+      assert.ok(notes.includes('dehu_never_started'));
+    }
+  });
+
+  test('attempted but unanswered is not a refusal either', async () => {
+    const { buildLoginSummary } = await import('../src/core/login/primitives.ts');
+    const { summary, notes } = buildLoginSummary('dehu', [page({ error: 'net::ERR_TIMED_OUT' })]);
+    assert.match(summary, /no response from the portal/);
+    assert.match(summary, /ERR_TIMED_OUT/);
+    assert.ok(!/did not accept/i.test(summary));
+    assert.ok(notes.includes('dehu_no_response'));
+  });
+
+  test('answered and declined IS a refusal, and says so', async () => {
+    const { buildLoginSummary } = await import('../src/core/login/primitives.ts');
+    const { summary } = buildLoginSummary('dehu', [page({ status: 200 })]);
+    assert.match(summary, /answered but did not accept the certificate/);
+  });
+
+  test('accepted is reported without hedging', async () => {
+    const { buildLoginSummary } = await import('../src/core/login/primitives.ts');
+    const { summary, notes } = buildLoginSummary('dehu', [page({ status: 200, certAccepted: true })]);
+    assert.match(summary, /cert accepted on all 1 probe URL/);
+    assert.ok(notes.includes('dehu_cert_ok'));
+  });
+});

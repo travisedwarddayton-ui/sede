@@ -71,6 +71,29 @@ export function buildLoginSummary(system: SourceKind, pages: CapturedPage[]): { 
   const noAnswer  = pages.length > 0 && answered.length === 0;
   const firstErr  = pages.find((p) => p.error)?.error;
 
+  /**
+   * Zero pages means the run never started — no URL was opened, so there is
+   * nothing to say about the certificate at all.
+   *
+   * This branch is here because its absence caused a real false statement.
+   * With `pages` empty, `allAccepted` and `anyAccepted` are false and
+   * `noAnswer` is false too (it requires pages.length > 0), so an aborted run
+   * fell all the way through to "the portal did not accept the certificate".
+   * The most common way to get here is the commonest state of all: the session
+   * ended, so there was no warm certificate to try.
+   */
+  const neverStarted = pages.length === 0
+    || pages.every((p) => String(p.error ?? '').startsWith('never started:'));
+  if (neverStarted) {
+    const why = pages.find((p) => p.error)?.error?.replace(/^never started:\s*/, '');
+    return {
+      summary: `${system}: the read never started, so nothing was tried and the certificate was `
+             + 'never judged. The usual cause is that the signed-in session ended, which is where '
+             + `the certificate lives.${why ? ` Reason: ${why.slice(0, 160)}` : ''}`,
+      notes: [`${system}_never_started`, ...(why ? [`${system}_reason: ${why.slice(0, 300)}`] : [])],
+    };
+  }
+
   const notes: string[] = [];
   if (allAccepted) notes.push(`${system}_cert_ok`);
   else if (anyAccepted) notes.push(`${system}_cert_partial`);
