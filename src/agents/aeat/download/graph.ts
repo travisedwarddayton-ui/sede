@@ -494,6 +494,27 @@ async function persist_to_graph(s: S): Promise<U> {
 
 
 
+
+/**
+ * The censo payload, with the VERIFIED extraction winning over the regex.
+ *
+ * `data` carries both: the legacy regex fields (fiscalAddress, which on this
+ * page is the literal "&nbsp;&nbsp;") and, when the extractor ran and every
+ * value was grounded verbatim in the source, `llmExtracted` (domicilioFiscal,
+ * nacionalidad, regimenIrpf, regimenIva).
+ *
+ * persist_to_profile and the dashboard were both reading the raw object, so
+ * grounded data sat one property away and never reached the user. Spreading
+ * the verified payload last makes it win, and leaves the regex fields as a
+ * fallback for pages where extraction did not run.
+ */
+function censoView(data: any): any {
+  if (!data) return {};
+  return data.llmVerified === true && data.llmExtracted
+    ? { ...data, ...data.llmExtracted }
+    : data;
+}
+
 /**
  * A value only counts as text if it survives entity-stripping. The censo regex
  * parser returns "&nbsp;&nbsp;" for the fiscal address, which is truthy, string
@@ -781,7 +802,7 @@ async function persist_to_profile(s: S): Promise<U> {
   const filings   = (find('filings_history')?.data?.filingsCount as number) ?? 0;
   const notifs    = (find('notifications')?.data?.count as number) ?? 0;
   const dfYear    = (find('datos_fiscales')?.data?.year as string) ?? '';
-  const censo     = find('censo')?.data ?? {};
+  const censo     = censoView(find('censo')?.data);
   const deudas    = find('deudas')?.data ?? {};
   const expds     = find('expedientes')?.data ?? {};
   const vies      = find('vies')?.data ?? {};
@@ -886,7 +907,7 @@ function render_result(s: S): U {
 
 function buildChartManifest(s: S): ChartSpec[] {
   const find = (id: EndpointId) => s.attempts.find((a) => a.endpointId === id);
-  const censo  = find('censo')?.data  ?? {};
+  const censo  = censoView(find('censo')?.data);
   const deudas = find('deudas')?.data ?? {};
   const expds  = find('expedientes')?.data ?? {};
   const notifs = find('notifications')?.data ?? {};

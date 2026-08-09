@@ -2974,3 +2974,25 @@ button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
   .pmodelo { grid-template-columns: auto 1fr; }
   .pmodelo-due { grid-column: 2; text-align: left; flex-direction: row; gap: 8px; align-items: baseline; }
 }
+
+/* ── Profile ───────────────────────────────────────────────────────────────
+   Reached from the avatar beside the tabs. Every value is looked up per
+   render; a "not read" is shown as such rather than left blank, because a
+   blank field reads as "you have none". */
+.tb-avatar { border: 0; cursor: pointer; font: inherit; }
+.tb-avatar:active { transform: scale(.94); transition: transform .06s; }
+.pcard { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 12px; }
+.pcard h2 { font-size: 12px; font-weight: 600; letter-spacing: .3px; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+.prow { display: flex; gap: 14px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.pcard .prow:first-of-type { border-top: 0; }
+.pk { flex: 0 0 118px; color: var(--muted); }
+.pv { min-width: 0; color: var(--ink); }
+.pv i { color: var(--muted); font-style: normal; opacity: .75; }
+.pnote { color: var(--muted); font-size: 12.5px; }
+.pgaps { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.pgaps ul { margin: 6px 0 0 16px; }
+.pgaps li { margin-bottom: 4px; line-height: 1.5; }
+.pcard.idem p { font-size: 13.5px; line-height: 1.55; color: var(--ink); }
+.pcard.idem code { display: block; margin-top: 9px; font-size: 12.5px; color: var(--muted); word-break: break-word; }
+.pcard.idem.ok { border-left: 3px solid var(--ok); }
+.pcard.idem.bad { border-left: 3px solid var(--down); }

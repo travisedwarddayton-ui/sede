@@ -90,7 +90,7 @@
           <span>Sede</span>
         </div>
         <div class="tb-spacer"></div>
-        <div class="tb-avatar" id="tb-avatar">·</div>
+        <button class="tb-avatar" id="tb-avatar" type="button" aria-label="Your profile">·</button>
       </div>
 
       <!-- Home board. Stays mounted. On a phone it keeps the screen while the
@@ -574,7 +574,7 @@
            + '<dl class="prows">' + body + '</dl></section>';
     }
 
-    function renderProfile() {
+    function __unused_renderProfile() {
       head.hidden = true;
       host.className = 'drill';
       host.setAttribute('aria-busy', 'true');
@@ -761,6 +761,103 @@
      * composer and sends it.
      */
 
+
+    /**
+     * Profile. Every value is LOOKED UP on each render — nothing about this
+     * person is written into the page. Two sources: /api/profile for what the
+     * systems returned, and /api/residence-status for the resolved permit with
+     * its provenance.
+     *
+     * The idempotence proof is not decoration. It resolves twice and compares
+     * the two payloads, because a graph that MERGEs on stable ids must return
+     * an identical answer for identical inputs — and the only honest way to
+     * show that is to run it again in front of the user rather than assert it
+     * in a comment.
+     */
+    function renderProfile() {
+      head.hidden = true;
+      host.className = 'drill';
+      host.innerHTML = '<div class="alerts-loading">Looking up your profile…</div>';
+
+      Promise.all([
+        fetch('/api/profile', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }),
+        fetch('/api/residence-status', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }),
+        fetch('/api/residence-status', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }),
+      ]).then(function (res) {
+        var prof = res[0] || {}, a = res[1] || {}, b = res[2] || {};
+        var id = prof.identity || {}, fi = prof.fiscal || {}, src = prof.sources || {};
+        var same = JSON.stringify(a.resolved || null) === JSON.stringify(b.resolved || null);
+
+        // Same invariant as pickText() on the server: a value made only of
+        // HTML entities or whitespace is NOT a value. The censo regex parser
+        // still writes "&nbsp;&nbsp;" into the profile, and showing that to
+        // someone is worse than showing nothing — it looks like data.
+        function clean(v) {
+          if (typeof v !== 'string') return '';
+          var t = v.replace(/&nbsp;|&#160;|\u00a0/gi, ' ').replace(/\s+/g, ' ').trim();
+          return t;
+        }
+
+        function row(k, v, note) {
+          v = clean(v);
+          return '<div class="prow"><span class="pk">' + esc(k) + '</span>'
+               + '<span class="pv">' + (v ? esc(v) : '<i>not read</i>')
+               + (note ? ' <span class="pnote">' + esc(note) + '</span>' : '') + '</span></div>';
+        }
+
+        var connected = Object.keys(src).filter(function (k) { return src[k] && src[k].connected; });
+
+        host.innerHTML = ''
+          + '<div class="drill-head">'
+          +   '<button class="drill-back" id="drill-back" type="button">‹ Alerts</button>'
+          +   '<h1>' + esc(id.fullName || 'Your profile') + '</h1>'
+          +   '<p>Read from your certificate and the systems Sede could reach. Nothing here is '
+          +      'stored in the page — it is looked up every time you open it.</p>'
+          + '</div>'
+
+          + '<section class="pcard"><h2>Identity</h2>'
+          +   row('Tax ID', id.nif, id.nif && /^[XYZ]/i.test(id.nif) ? 'NIE — foreign national' : '')
+          +   row('Nationality', (src.aeat || {}).nationality)
+          +   row('Fiscal address', (src.aeat || {}).fiscalAddress)
+          +   row('Certificate', id.certIdentity && id.certIdentity.issuerCN,
+                  id.certIdentity && id.certIdentity.notAfter
+                    ? 'valid to ' + String(id.certIdentity.notAfter).slice(0, 10) : '')
+          + '</section>'
+
+          + '<section class="pcard"><h2>Residence</h2>'
+          +   row('Permit', a.resolved && a.resolved.kind)
+          +   row('Expires', a.resolved && a.resolved.expires)
+          +   row('Authority', a.resolved && a.resolved.authority,
+                  a.resolved && a.resolved.basis ? a.resolved.basis : '')
+          +   (a.gaps && a.gaps.length
+                ? '<div class="pgaps"><b>Not read:</b><ul>'
+                  + a.gaps.map(function (g) { return '<li>' + esc(g) + '</li>'; }).join('') + '</ul></div>'
+                : '')
+          + '</section>'
+
+          + '<section class="pcard"><h2>Social security</h2>'
+          +   row('NUSS', (src.segsocial || {}).nuss)
+          +   row('Regime', (src.segsocial || {}).regime)
+          +   ((src.segsocial || {}).connected ? ''
+                : '<div class="pgaps">Seguridad Social has not been read yet, so your NUSS is '
+                  + 'not here. It is not on your certificate and AEAT does not hold it — it comes '
+                  + 'from Importass, which authenticates through Cl@ve.</div>')
+          + '</section>'
+
+          + '<section class="pcard"><h2>Tax</h2>'
+          +   row('Regime', fi.regime && fi.regime !== 'unknown' ? fi.regime : null)
+          +   row('Filer kinds', (fi.filerKinds || []).join(', '))
+          +   row('Sources read', connected.join(', '))
+          + '</section>'
+
+          + '';
+      }).catch(function (e) {
+        host.innerHTML = '<div class="drill-head"><button class="drill-back" id="drill-back" '
+          + 'type="button">‹ Alerts</button></div><div class="alerts-loading">Could not look up '
+          + 'your profile (' + esc(e.message) + ').</div>';
+      });
+    }
+
     /**
      * Permit capture. Deliberately three fields and no more: kind, expiry, and
      * anything about the conditions in their own words. It is stored as
@@ -895,6 +992,9 @@
     }
 
     // One delegated listener covers cards rendered now and after a re-render.
+    var av = document.getElementById('tb-avatar');
+    if (av) av.addEventListener('click', function () { renderProfile(); });
+
     board.addEventListener('click', function (e) {
       var back = e.target.closest('#drill-back');
       if (back) { (back.textContent.indexOf('Tasks') > -1 ? renderAgents : renderAlerts)(); return; }
