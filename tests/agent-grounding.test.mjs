@@ -144,3 +144,23 @@ describe('grounding — generalises across situations', () => {
     assert.doesNotThrow(() => buildGroundingBlock({ identity: {}, fiscal: {}, sources: {} }));
   });
 });
+
+describe('grounding — never blames the user for our gap', () => {
+  const noRegimeButRead = {
+    identity: { fullName: 'TEST PERSON', nif: 'Z1111111J' },
+    fiscal:   { regime: 'unknown' },
+    sources:  { aeat: { connected: true, lastFetchAt: '2026-08-09T15:34:00Z' } },
+  };
+
+  test('with AEAT read, it does NOT tell the user to connect AEAT', () => {
+    const b = buildGroundingBlock(noRegimeButRead);
+    assert.ok(!/connect AEAT/i.test(b), 'told the user to connect an already-connected source');
+    assert.match(b, /even though AEAT has been read successfully/);
+    assert.match(b, /limitation on Sede's side/);
+  });
+
+  test('with AEAT unread, it DOES name connecting AEAT as the fix', () => {
+    const b = buildGroundingBlock({ ...noRegimeButRead, sources: {} });
+    assert.match(b, /connect AEAT/i);
+  });
+});

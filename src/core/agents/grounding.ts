@@ -88,6 +88,13 @@ export function buildGroundingBlock(profile: UserProfile | null): string {
   const regime = fi.regime && fi.regime !== 'unknown' ? String(fi.regime) : null;
   if (regime) {
     known.push(`Tax regime: ${regime} (confirmed — do NOT ask the user to confirm it again)`);
+  } else if (src?.aeat?.connected) {
+    // AEAT HAS been read. Saying "connect AEAT" here sends the user to do
+    // something already done, and blames them for a gap that is ours.
+    unknown.push('Tax regime — still unknown even though AEAT has been read successfully '
+      + `(last read ${fmtDate(src.aeat.lastFetchAt) ?? 'recently'}). The censo page did not yield `
+      + 'a regime. This is a limitation on Sede\'s side, NOT something the user has failed to do — '
+      + 'do not tell them to connect anything. Say the regime has not come back from AEAT yet.');
   } else {
     unknown.push(`Tax regime — NOT READ YET. To settle it: ${RESOLVER.regime}.`);
   }

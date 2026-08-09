@@ -706,7 +706,7 @@ ON OPEN / REFRESH:
   2. Then call get_tax_status (no arguments). It reads the materialized graph + AEAT live data and computes the 10-card status snapshot.
   3. CARDS ARE RENDERED AUTOMATICALLY by the server from each tool result's chartManifest — you do NOT call the chart tool, do NOT echo card payloads, do NOT invent numbers. Your job is only to call the right query tool and then write one short closing sentence.
   4. After both tools return, write ONE short plain-English sentence using diagnostics.notes as a hint:
-       • notes contains "regime_unconfirmed" → do NOT ask a question. Name the gap and the one thing that closes it: "Your regime is still unread — AEAT isn't connected, and datos censales is what settles it." Never assert a default regime; if you must reason with one, take it from the candidate filer kinds in your grounding block and say which you used.
+       • notes contains "regime_unconfirmed" → do NOT ask a question, and do NOT guess why. Read your grounding block: it states whether AEAT has actually been read, and says what is blocking the regime. Report THAT, in your own words. Never claim a source is unconnected without checking — telling someone to connect a thing that is already connected is worse than saying nothing. Never assert a default regime; if you must reason with one, take it from the candidate filer kinds and say which you used.
        • notes contains "urgent_deadline:CODE:Nd" → "Most urgent: Modelo {code} due in {N} days."
        • notes contains "aeat_cert_ok_parsers_pending" → "Spanish data pulled from Holded; AEAT live data still coming online."
        • Otherwise → "All quiet on the tax front for now."
