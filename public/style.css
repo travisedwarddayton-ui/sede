@@ -2996,3 +2996,27 @@ button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
 .pcard.idem code { display: block; margin-top: 9px; font-size: 12.5px; color: var(--muted); word-break: break-word; }
 .pcard.idem.ok { border-left: 3px solid var(--ok); }
 .pcard.idem.bad { border-left: 3px solid var(--down); }
+
+/* ── Density ───────────────────────────────────────────────────────────────
+   One card was filling a phone screen. The rule text is the bulk of it and is
+   reference material, not something anyone reads on arrival — so it folds
+   away. It is NOT deleted: a card whose claim cannot be checked is worse than
+   a wordy one. */
+details.alert-rule { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 2px; }
+details.alert-rule > summary {
+  cursor: pointer; list-style: none; font-size: 12.5px; font-weight: 600;
+  color: var(--muted); padding: 2px 0;
+}
+details.alert-rule > summary::-webkit-details-marker { display: none; }
+details.alert-rule > summary::after { content: ' ›'; display: inline-block; transition: transform .15s; }
+details.alert-rule[open] > summary::after { transform: rotate(90deg); }
+details.alert-rule > p { font-size: 12.5px; color: var(--muted); line-height: 1.55; margin-top: 7px; }
+
+/* Tighter cards so more than one obligation is visible at a time. */
+.alert { padding: 15px 16px 13px; gap: 6px; }
+.alert-headline { font-size: 19px; }
+.alert-detail { font-size: 13.5px; }
+.alert-foot { padding-top: 10px; gap: 8px; }
+.alert-src { font-size: 11.5px; font-weight: 500; }
+.home-head p { font-size: 13.5px; }
+@media (max-width: 760px) { .alerts { gap: 10px; } }

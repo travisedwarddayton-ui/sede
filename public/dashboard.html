@@ -425,7 +425,11 @@
         +   '</header>'
         +   '<p class="alert-headline">' + esc(a.headline) + '</p>'
         +   '<p class="alert-detail">' + esc(a.detail) + '</p>'
-        +   '<p class="alert-rule">' + esc(a.rule) + '</p>'
+        +   // The rule is the bulk of the words and nobody reads a legal
+            // paragraph on a phone. It stays — a card without its rule is
+            // unverifiable — but it is folded away until asked for.
+            '<details class="alert-rule"><summary>Why</summary><p>'
+        +   esc(a.rule) + '</p></details>'
         +   '<footer class="alert-foot">'
         +     (a.action ? actionCtl(a) : '')
         +     '<a class="alert-src" href="' + esc(a.source.url) + '" target="_blank" rel="noopener noreferrer">'
