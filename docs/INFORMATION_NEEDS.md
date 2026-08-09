@@ -164,16 +164,33 @@ surface for nobody — fail-closed, and gap 9 below.
 |---|---|---|
 | 1 | Alerts hardcoded six cards, ignoring the 14-modelo catalog | CLOSED — generated per persona from applicable modelos |
 | 2 | `Recurrence` could not express the 30 January exception | CLOSED — `dueDayByMonth` override; 303 and 130 close 30 Jan, 111/115/349 on the 20th |
-| 3 | 130 applied without the 70 %-retención exemption test | OPEN — the card now says so in its rule rather than asserting the obligation silently |
+| 3 | 130 applied without the 70 %-retención exemption test | PARTIAL — the ratio is now computed (`retainedEurRevenue` / `totalEurRevenue`) and tested; still needs persisting to the profile before the card can act on it |
 | 4 | Cuota amount, tramo, regularización, tarifa plana clock | PARTIAL — TGSS driver built (`src/core/segsocial/fetch.ts`), default-off behind `SEDE_SEGSOCIAL_DRIVER_ENABLED` until one run is watched end to end. Base surfaces on the RETA card once read; tramo and regularización still need the income side |
 | 5 | Debts, aplazamientos, open expedientes have no card | CLOSED — one `aeat-standing` card, fail-closed on unread |
 | 6 | Pluriactividad refund right | CLOSED — card raised near the 30 April settlement. ⚠️ Research correction: TGSS pays this **de oficio** since the 2017 reform, so the card says check it arrived, never apply |
 | 7 | Retención rate to apply on issued invoices | CLOSED — the 7% window is raised when it ENDS (alta year + 2), which is the moment that costs money; silent while it is merely available |
 | 8 | IT / cese de actividad | OPEN — the TGSS read exists now, but neither is on the pages it captures |
-| 9 | Nothing infers `withholds-irpf` or `pays-business-rent` | OPEN — both are observable from Holded (payments carrying retención, rent expense lines) |
+| 9 | Nothing infers `withholds-irpf` or `pays-business-rent` | CLOSED — both emitted from Holded bills as candidate signals, so 111/115/190/180 reach the people they apply to and nobody else. Activates when Holded connects |
 
 Coverage after this pass: **filing deadlines are complete for any persona whose
 filer kinds Sede can infer**, which is the largest category and the one that was
 structurally broken. Everything under B, D, E and F remains open, and four of
 those eight items are blocked behind the same missing TGSS driver — which makes
 that driver the single highest-value next build, not another card.
+
+
+## Found by testing the classification
+
+Two direction defects, both of which would have invented a filing obligation:
+
+- **Rent paid vs rent received matched the same regex.** An autónomo letting out
+  a property was classified as one paying for business premises and handed
+  Modelo 115. Rent you pay is a bill; rent you receive is an invoice, and only
+  the first creates the obligation.
+- **"Sin retención" counted as retención.** A bare keyword match on the word
+  counted exempt income as retained, which pushes the 70 % Modelo 130 test over
+  the line using invoices that explicitly say they carry nothing. Caught by the
+  ratio test before it could reach a card.
+
+Both now have tests, and the classifier was lifted out of the I/O node so those
+tests could exist at all. A rule that subtle does not survive without one.

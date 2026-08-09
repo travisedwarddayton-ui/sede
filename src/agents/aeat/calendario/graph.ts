@@ -140,6 +140,10 @@ export interface CalendarioResult {
 
 interface HoldedFingerprint {
   txns:                  any[];
+  /** Bills that mention withholding — the Modelo 111 signal. Heuristic. */
+  hasWithholdingBills?:  boolean;
+  /** EUR invoice revenue whose description mentions retención. */
+  retainedEurRevenue?:   number;
   contactsById:          Map<string, any>;
   hasModelo303Bills:     boolean;
   hasModelo130Bills:     boolean;
@@ -178,6 +182,7 @@ const State = Annotation.Root({
   holded:       Annotation<HoldedFingerprint>({
     default: () => ({
       txns: [], contactsById: new Map(),
+      hasWithholdingBills: false, retainedEurRevenue: 0,
       hasModelo303Bills: false, hasModelo130Bills: false,
       hasIntracomInvoices: false, hasRentalBills: false,
       totalEurRevenue: 0, totalForeignFx: 0,
@@ -207,6 +212,78 @@ const State = Annotation.Root({
 type S = typeof State.State;
 type U = Partial<S>;
 
+
+// ---------------------------------------------------------------------------
+// Transaction classification — pure, exported for test.
+//
+// Extracted from load_signals because the rule that matters here is a
+// DIRECTION rule and it was wrong: rent you pay and rent you receive matched
+// the same regex, so an autónomo letting a property was flagged as one paying
+// for premises and handed Modelo 115. A rule that subtle needs a test, and a
+// test needs it out of the I/O node.
+// ---------------------------------------------------------------------------
+
+export function summariseTxns(txns: any[], contactsById: Map<string, any>) {
+  // Detect specific Modelo references in bill descriptions + EU-intracom hint
+  const MODELO_RX = /\bmodelo\s*0?(303|130|111|115|349|390|190|180|347|720|100|151|200)\b/i;
+  const RENTAL_RX = /\balquiler|arrendamient|leasing/i;
+  /** Retención wording as it appears on Spanish invoices and bills. */
+  const WITHHOLD_RX = /\bretenci[óo]n|\bretenido|\bIRPF\b|\b-?1[59]\s?%\s*IRPF|\b7\s?%\s*IRPF/i;
+  /**
+   * ...and the phrases that mean the opposite. "Venta sin retención" contains
+   * the word and means there is none, so a bare keyword match counted exempt
+   * income as retained and would have pushed the 70% Modelo 130 test over the
+   * line on invoices that state they carry nothing.
+   */
+  const NOT_WITHHELD_RX = /\b(sin|no\s+sujet\w*(\s+a)?|exent\w*(\s+de)?)\s+retenci[óo]n/i;
+  const mentionsWithholding = (t: string) => WITHHOLD_RX.test(t) && !NOT_WITHHELD_RX.test(t);
+  let hasM303 = false, hasM130 = false, hasIntracom = false, hasRental = false;
+  let hasWithholding = false;
+  let totalEur = 0, totalFx = 0, retainedEur = 0;
+
+  const euCountries = new Set(['DE','FR','IT','NL','BE','AT','PT','IE','PL','CZ','SK','HU','DK','SE','FI','EL','LU','MT','CY','EE','LV','LT','SI','HR','BG','RO']);
+
+  for (const t of txns) {
+    const type = t?.type === 'bill' ? 'bill' : 'invoice';
+    const desc = String(t?.description ?? '');
+    const currency = String(t?.currency ?? 'EUR').toUpperCase();
+    const amount = Number(t?.amount ?? 0);
+
+    const modeloMatch = desc.match(MODELO_RX);
+    if (type === 'bill' && modeloMatch) {
+      const code = modeloMatch[1];
+      if (code === '303') hasM303 = true;
+      if (code === '130') hasM130 = true;
+    }
+    // Rent you PAY (a bill) is what creates the Modelo 115 obligation. Rent you
+    // RECEIVE is an invoice and creates the opposite position — this used to
+    // match either, so an autónomo letting a property was flagged as one paying
+    // for premises. Same regex, opposite meaning, wrong filing.
+    if (type === 'bill' && RENTAL_RX.test(desc)) hasRental = true;
+    // Withholding IRPF on what you pay is what creates Modelo 111. Heuristic:
+    // the bill says so. There is no structured retención field on the MCP
+    // transaction shape, so this stays a candidate signal, never authoritative.
+    if (type === 'bill' && mentionsWithholding(desc)) hasWithholding = true;
+    // The 70% test for Modelo 130 needs the share of professional income that
+    // carries retención, so track both sides of that ratio as they go past.
+    if (type === 'invoice' && currency === 'EUR') {
+      if (mentionsWithholding(desc)) retainedEur += amount;
+    }
+
+    if (type === 'invoice') {
+      if (currency === 'EUR') totalEur += amount;
+      else totalFx += amount;
+
+      const partyId = t?.partyId ? String(t.partyId).replace(/^holded:/, '') : null;
+      const contact = partyId ? contactsById.get(partyId) : null;
+      const country = contact?.billAddress?.countryCode ? String(contact.billAddress.countryCode).toUpperCase() : null;
+      if (country && euCountries.has(country)) hasIntracom = true;
+    }
+  }
+
+  return { hasM303, hasM130, hasIntracom, hasRental, hasWithholding, totalEur, totalFx, retainedEur };
+}
+
 // ---------------------------------------------------------------------------
 // Node 1 — load real signals from connected systems
 // ---------------------------------------------------------------------------
@@ -234,43 +311,15 @@ async function load_signals(s: S): Promise<U> {
     if (id) contactsById.set(id, c);
   }
 
-  // Detect specific Modelo references in bill descriptions + EU-intracom hint
-  const MODELO_RX = /\bmodelo\s*0?(303|130|111|115|349|390|190|180|347|720|100|151|200)\b/i;
-  const RENTAL_RX = /\balquiler|arrendamient|leasing/i;
-  let hasM303 = false, hasM130 = false, hasIntracom = false, hasRental = false;
-  let totalEur = 0, totalFx = 0;
-
-  const euCountries = new Set(['DE','FR','IT','NL','BE','AT','PT','IE','PL','CZ','SK','HU','DK','SE','FI','EL','LU','MT','CY','EE','LV','LT','SI','HR','BG','RO']);
-
-  for (const t of txns) {
-    const type = t?.type === 'bill' ? 'bill' : 'invoice';
-    const desc = String(t?.description ?? '');
-    const currency = String(t?.currency ?? 'EUR').toUpperCase();
-    const amount = Number(t?.amount ?? 0);
-
-    const modeloMatch = desc.match(MODELO_RX);
-    if (type === 'bill' && modeloMatch) {
-      const code = modeloMatch[1];
-      if (code === '303') hasM303 = true;
-      if (code === '130') hasM130 = true;
-    }
-    if (RENTAL_RX.test(desc)) hasRental = true;
-
-    if (type === 'invoice') {
-      if (currency === 'EUR') totalEur += amount;
-      else totalFx += amount;
-
-      const partyId = t?.partyId ? String(t.partyId).replace(/^holded:/, '') : null;
-      const contact = partyId ? contactsById.get(partyId) : null;
-      const country = contact?.billAddress?.countryCode ? String(contact.billAddress.countryCode).toUpperCase() : null;
-      if (country && euCountries.has(country)) hasIntracom = true;
-    }
-  }
+  const sums = summariseTxns(txns, contactsById);
+  const { hasM303, hasM130, hasIntracom, hasRental, hasWithholding, totalEur, totalFx, retainedEur } = sums;
 
   return {
     holded: {
       txns,
       contactsById,
+      hasWithholdingBills: hasWithholding,
+      retainedEurRevenue:  retainedEur,
       hasModelo303Bills:   hasM303,
       hasModelo130Bills:   hasM130,
       hasIntracomInvoices: hasIntracom,
@@ -535,6 +584,42 @@ function ground_filer_kinds(s: S): U {
       : [],
     detected: h.hasRentalBills,
     confidence: h.hasRentalBills ? 'medium' : 'low',
+  });
+
+  // ─── PAYS-BUSINESS-RENT ──────────────────────────────────────────────────
+  // Modelo 115 is not an obligation of being an autónomo; it is an obligation
+  // of paying rent on business premises and withholding on it. Keyed to the
+  // condition so a solo trader with no office is never handed the filing.
+  filerKinds.push({
+    kind: 'pays-business-rent',
+    status: h.hasRentalBills ? 'candidate' : 'unknown',
+    grade: h.hasRentalBills ? 'heuristic' : 'absence',
+    rationale: h.hasRentalBills
+      ? 'Rental BILLS observed in Holded (alquiler/arrendamiento) — rent being paid, which is what Modelo 115 turns on.'
+      : 'No rental bills observed, so no Modelo 115 signal.',
+    evidence: h.hasRentalBills
+      ? [{ source: 'holded', ref: 'bill-desc:rental', detail: 'rent paid', grade: 'heuristic' }]
+      : [],
+    detected: !!h.hasRentalBills,
+    confidence: h.hasRentalBills ? 'medium' : 'low',
+  });
+
+  // ─── WITHHOLDS-IRPF ──────────────────────────────────────────────────────
+  // Modelo 111 turns on withholding IRPF from what you pay others. The signal
+  // is wording on bills, so it stays a candidate: there is no structured
+  // retención field on the transaction shape to make it authoritative.
+  filerKinds.push({
+    kind: 'withholds-irpf',
+    status: h.hasWithholdingBills ? 'candidate' : 'unknown',
+    grade: h.hasWithholdingBills ? 'heuristic' : 'absence',
+    rationale: h.hasWithholdingBills
+      ? 'Bills mentioning retención/IRPF observed — IRPF may be being withheld on payments, which is what Modelo 111 turns on.'
+      : 'No bills mentioning retención observed, so no Modelo 111 signal.',
+    evidence: h.hasWithholdingBills
+      ? [{ source: 'holded', ref: 'bill-desc:retencion', detail: 'withholding wording on bills', grade: 'heuristic' }]
+      : [],
+    detected: !!h.hasWithholdingBills,
+    confidence: h.hasWithholdingBills ? 'medium' : 'low',
   });
 
   // ─── HAS-FOREIGN-ASSETS ──────────────────────────────────────────────────
