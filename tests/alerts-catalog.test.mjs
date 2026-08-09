@@ -105,7 +105,21 @@ describe('buildAlerts', () => {
     const c = buildAlerts(base).find((a) => a.id === 'dehu-10-day');
     assert.equal(c.grounded, false);
     assert.equal(c.severity, 'unknown');
-    assert.match(c.headline, /not connected/i);
+    // The wording moved from "Not connected" to "Not read yet" when the
+    // connect step was removed — there is nothing for the user to connect,
+    // the certificate is the credential. Assert the INVARIANT rather than the
+    // copy: it must say the state is unread, and must never read as "nothing
+    // is waiting", which is the opposite claim.
+    assert.match(c.headline, /not read|unread/i);
+    assert.ok(!/nothing|none|no notifications|0 waiting/i.test(c.headline),
+      'an unread state must never be phrased as an empty one');
+  });
+
+  test('the disconnected action reads DEHu rather than asking the user to connect it', () => {
+    const c = buildAlerts(base).find((a) => a.id === 'dehu-10-day');
+    assert.equal(c.action.kind, 'fetch');
+    assert.ok(!/connect/i.test(c.action.label),
+      'there is no connect step — the certificate is the credential');
   });
 
   test('a real certificate expiry is grounded and counts down', () => {
