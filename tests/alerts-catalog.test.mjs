@@ -83,7 +83,7 @@ describe('buildAlerts', () => {
   // be edited every time a modelo is added.
   test('with no filer kinds, only the standing cards appear and no filing is guessed', () => {
     const ids = buildAlerts(base).map((a) => a.id);
-    assert.deepEqual(new Set(ids), new Set(['dehu-10-day', 'cert-expiry', 'verifactu', 'reta-base-window']));
+    assert.deepEqual(new Set(ids), new Set(['dehu-10-day', 'cert-expiry', 'verifactu', 'reta-base-window', 'aeat-standing']));
     assert.ok(!ids.some((id) => /^modelo-|^quarterly-/.test(id)),
       'a filing was asserted for someone whose position is unknown');
   });
@@ -107,6 +107,29 @@ describe('buildAlerts', () => {
     const soc = ids(['sociedad']);
     assert.ok(soc.includes('modelo-200'), 'a sociedad files Impuesto sobre Sociedades');
     assert.ok(!soc.includes('modelo-130'), 'a sociedad was told to file the autónomo pago fraccionado');
+  });
+
+  test('an unread AEAT is never reported as a clean bill of health', () => {
+    // deudasClean defaults to false in the profile schema, so an unread AEAT
+    // and a real debt look identical in the data. Reading it as either would
+    // invent something: a debt nobody has, or a clearance nobody checked.
+    const unread = buildAlerts({ ...base, aeat: { connected: false, deudasClean: false } })
+      .find((a) => a.id === 'aeat-standing');
+    assert.equal(unread.grounded, false);
+    assert.equal(unread.live, true, 'an unread AEAT must stay on the screen');
+    assert.match(unread.headline, /Not read yet/);
+    assert.ok(!/outstanding\./.test(unread.detail) || /not the same as/.test(unread.detail));
+
+    const clean = buildAlerts({ ...base, aeat: { connected: true, deudasClean: true } })
+      .find((a) => a.id === 'aeat-standing');
+    assert.equal(clean.live, false, 'read and clear has nothing to watch');
+    assert.match(clean.headline, /Nothing outstanding/);
+
+    const owing = buildAlerts({ ...base, aeat: { connected: true, deudasClean: false, expedientesOpen: 2 } })
+      .find((a) => a.id === 'aeat-standing');
+    assert.equal(owing.live, true);
+    assert.equal(owing.severity, 'urgent');
+    assert.match(owing.detail, /2 open expediente/);
   });
 
   test('cards built on candidate kinds are marked unconfirmed', () => {

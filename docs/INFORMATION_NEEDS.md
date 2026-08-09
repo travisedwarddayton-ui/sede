@@ -86,10 +86,13 @@ Sources: [Wolters Kluwer cuotas 2026](https://www.wolterskluwer.com/es-es/expert
 - DEHú notifications, served after 10 calendar days whether opened or not —
   COVERED, though the read itself is currently failing.
 - Certificate expiry, renewable only in the 60 days before — COVERED.
-- Open expedientes and requerimientos — profile holds `expedientesOpen`,
-  no card. **NOT COVERED.**
-- AEAT debts and aplazamientos — profile holds `deudasClean` and
-  `hasAplazamiento`, no card. **NOT COVERED.**
+- Open expedientes, documents pending, debts and aplazamientos — COVERED by a
+  single `aeat-standing` card. All four already sat in the profile with nothing
+  showing them, so the screen could report a clean bill of health while an
+  expediente ran. The card is fail-closed on the read: `deudasClean` defaults to
+  false in the schema, so unread and indebted are identical in the data, and
+  reading it either way would invent a debt or a clearance. Unread says so and
+  stays on screen; read-and-clear is the only state that drops off.
 
 ## D. Elections and thresholds that are easy to miss
 
@@ -149,7 +152,7 @@ surface for nobody — fail-closed, and gap 9 below.
 | 2 | `Recurrence` could not express the 30 January exception | CLOSED — `dueDayByMonth` override; 303 and 130 close 30 Jan, 111/115/349 on the 20th |
 | 3 | 130 applied without the 70 %-retención exemption test | OPEN — the card now says so in its rule rather than asserting the obligation silently |
 | 4 | Cuota amount, tramo, regularización, tarifa plana clock | OPEN — blocked on the TGSS driver |
-| 5 | Debts, aplazamientos, open expedientes have no card | OPEN |
+| 5 | Debts, aplazamientos, open expedientes have no card | CLOSED — one `aeat-standing` card, fail-closed on unread |
 | 6 | Pluriactividad refund right | OPEN |
 | 7 | Retención rate to apply on issued invoices | OPEN |
 | 8 | IT / cese de actividad | OPEN — blocked on TGSS |

@@ -236,6 +236,19 @@ export interface AlertInputs {
   /** Unread DEHú items, when a live pull has actually happened. */
   dehu?: { connected: boolean; pending?: number; oldestDeposited?: Date | null };
   /**
+   * What AEAT already has open. Every count here is meaningless until
+   * `connected` is true — unread, the schema defaults would read as a clean
+   * bill of health, which is the one thing this card must never invent.
+   */
+  aeat?: {
+    connected:            boolean;
+    deudasClean?:         boolean;
+    totalDebtEur?:        string;
+    hasAplazamiento?:     boolean;
+    expedientesOpen?:     number;
+    docsPendientesCount?: number;
+  };
+  /**
    * This tenant's filer kinds, which decide WHICH modelos are theirs. Empty
    * means Sede has not worked out what they file, and no filing card is shown
    * at all — a guessed obligation is worse than a missing one.
@@ -526,6 +539,51 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
   }
 
 
+
+  // ── 5. What the Agencia already has open against you ───────────────────
+  // Debts, an aplazamiento being kept to, open expedientes and documents they
+  // are waiting on. All four already sat in the profile and none of them had a
+  // card, so the screen could show a clean bill of health while an expediente
+  // was running. One card rather than four, because these are one question:
+  // is anything open with AEAT.
+  {
+    const a = input.aeat;
+    const connected = !!a?.connected;
+    // Counts only mean something once AEAT has actually been read. Unread,
+    // `deudasClean: false` is the schema default and says nothing at all —
+    // reporting it as a debt would invent one.
+    const open = connected
+      ? [
+          a?.deudasClean === false ? `debt outstanding${a?.totalDebtEur ? ` (${a.totalDebtEur})` : ''}` : null,
+          a?.hasAplazamiento ? 'an aplazamiento being kept to' : null,
+          (a?.expedientesOpen ?? 0) > 0 ? `${a!.expedientesOpen} open expediente(s)` : null,
+          (a?.docsPendientesCount ?? 0) > 0 ? `${a!.docsPendientesCount} document(s) they are waiting on` : null,
+        ].filter(Boolean) as string[]
+      : [];
+
+    cards.push({
+      id: 'aeat-standing',
+      title: 'Open with the Agencia',
+      severity: !connected ? 'unknown' : open.length ? 'urgent' : 'info',
+      dueInDays: null,
+      // Unread is live for the same reason the DEHú card is: Sede cannot rule
+      // anything out. Read and clear is the one state that drops off.
+      live: !connected || open.length > 0,
+      headline: !connected ? 'Not read yet' : open.length ? `${open.length} open` : 'Nothing outstanding',
+      detail: !connected
+        ? 'Nothing has been checked. That is not the same as nothing outstanding.'
+        : open.length
+          ? `${open.join(', ')}. Interest and surcharges run from the original due date, not from when you find out.`
+          : 'No debts, no aplazamiento, no open expedientes and no documents pending.',
+      rule: 'AEAT charges interés de demora on unpaid debt from the day after the voluntary period '
+          + 'closes, and can move to embargo once the executive period opens. An expediente left '
+          + 'unanswered is resolved on the file as it stands, so silence is a decision. '
+          + 'An aplazamiento lapses in full if an instalment is missed.',
+      grounded: connected,
+      action: { kind: 'task', label: 'Show me what is open',
+                say: 'What does the Agencia currently have open against me — debts, aplazamientos, expedientes or documents pending — and what is the deadline on each?' },
+    });
+  }
 
   // ── 6. VeriFactu — the deadline that moved ─────────────────────────────
   // On this page because the common belief is wrong in the expensive
