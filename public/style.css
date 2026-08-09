@@ -2767,13 +2767,23 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
   .content:has(#main-area:not(:empty)) > .home { padding-bottom: 84px; }
 }
 
-/* ── Drillable card ────────────────────────────────────────────────────────
-   Only the notifications card goes anywhere, so only it gets the affordance.
-   A card that looks tappable and is not is worse than one that plainly isn't. */
-button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
-.alert--drill:hover { border-color: #c9d3e6; box-shadow: 0 6px 20px rgba(11,27,58,.07); }
-.alert--drill:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.alert-go { margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1; }
+/* ── Tappable card ─────────────────────────────────────────────────────────
+   Every card with something to do is tappable across its whole surface, and
+   the chevron is the one real control inside it — the keyboard target, and the
+   thing that names the job for a screen reader. A card that looks tappable and
+   is not is worse than one that plainly isn't, so `.alert--tap` is only set
+   when there is a job to run. */
+.alert--tap { cursor: pointer; }
+.alert--tap:hover { border-color: #c9d3e6; box-shadow: 0 6px 20px rgba(11,27,58,.07); }
+.alert--tap:hover .alert-go { color: var(--brand); }
+.alert-go {
+  margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1;
+  background: none; border: 0; padding: 0 6px; min-height: 28px; font-family: inherit;
+  cursor: pointer; border-radius: 8px;
+}
+.alert-go:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+/* Whole-card fetch has no button to relabel, so the card says it is working. */
+.alert--busy { opacity: .6; pointer-events: none; }
 
 /* ── Drill-in: official notifications ──────────────────────────────────────
    The clock leads. Everything else on the row is identification — what it is
@@ -2915,25 +2925,11 @@ button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
 .agentcard-go { margin-left: auto; color: var(--muted); font-size: 20px; }
 
 /* ── Resolution action ─────────────────────────────────────────────────────
-   The card's reason for existing. It sits above the source link because the
-   next step matters more than the citation, and it is the only element on the
-   card with a filled background so there is never a question which thing to
-   tap. */
+   The footer is now the citation alone. The action used to sit here as a
+   filled button, which meant a tappable card carried a second, competing tap
+   target -- and, being a button inside a button, invalid markup that needed a
+   stopPropagation to work at all. The tap is the card; the footer cites it. */
 .alert-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: auto; padding-top: 12px; }
-.alert-act {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid transparent;
-  background: var(--brand); color: #fff; font: inherit; font-size: 14px; font-weight: 600;
-  cursor: pointer; text-decoration: none;
-}
-.alert-act:hover { background: var(--brand-dark); }
-.alert-act:active { transform: scale(.98); transition: transform .06s; }
-.alert-act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-/* On a card Sede cannot ground, the action is the ONLY thing that helps, but it
-   is a setup step rather than a resolution — so it reads as secondary. */
-.alert--ungrounded .alert-act { background: #fff; color: var(--brand); border-color: var(--line); }
-.alert--ungrounded .alert-act:hover { background: #eaf0ff; border-color: #c9d3e6; }
-@media (max-width: 760px) { .alert-act { width: 100%; min-height: 44px; } }
 
 /* A failed read must not look like an empty inbox. */
 .fetch-note {

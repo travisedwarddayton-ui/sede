@@ -375,13 +375,18 @@
      * signed in with IS the credential, so the button does the work rather
      * than sending them to a settings screen.
      */
-    function runFetch(btn) {
+    function runFetch(btn, busyEl) {
       var label = btn ? btn.textContent : '';
       if (btn) { btn.disabled = true; btn.textContent = 'Reading DEHú…'; }
+      // Card-triggered fetches have no button to relabel, so the card itself
+      // shows the wait. Without this a whole-card tap looks like nothing
+      // happened for as long as DEHú takes to answer.
+      if (busyEl) busyEl.classList.add('alert--busy');
       return fetch('/api/notifications/refresh', { method: 'POST', credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (btn) { btn.disabled = false; btn.textContent = label; }
+          if (busyEl) busyEl.classList.remove('alert--busy');
           // Re-render whichever screen we are on so the result is visible.
           if (host.className === 'drill') renderNotifications(); else renderAlerts();
           if (!d.ok) {
@@ -395,6 +400,7 @@
         })
         .catch(function (e) {
           if (btn) { btn.disabled = false; btn.textContent = label; }
+          if (busyEl) busyEl.classList.remove('alert--busy');
           var w = document.createElement('div');
           w.className = 'fetch-note';
           w.textContent = 'Could not reach Sede: ' + e.message;
@@ -402,26 +408,43 @@
         });
     }
 
-    function actionCtl(a) {
+    /**
+     * One card, one job, one tap.
+     *
+     * The card used to be a <button> whenever it was drillable, with a second
+     * <button> for its action, an <a> for its source and a <details> for the
+     * rule nested inside it. Nested interactive content inside a button is
+     * invalid, and the click handler needed a stopPropagation to stop the card
+     * swallowing taps meant for the controls inside it.
+     *
+     * Now the card is an <article> — inert semantics, so a link and a details
+     * fold may legally live inside it — and the whole surface is click-
+     * delegated to the card's single job. The chevron is the one real focusable
+     * control, so keyboard and screen-reader users get exactly one target per
+     * card instead of three.
+     *
+     * The action label is gone from the face of the card. What the tap does is
+     * carried by the chevron's aria-label and by `detail`, which already says
+     * it in a sentence.
+     */
+    function cardJobLabel(a) {
+      if (DRILLABLE[a.id]) return 'Open ' + a.title;
       var act = a.action;
-      if (act.kind === 'link') {
-        return '<a class="alert-act" href="' + esc(act.href) + '" target="_blank" rel="noopener noreferrer">'
-             + esc(act.label) + ' ↗</a>';
-      }
-      return '<button class="alert-act" type="button" data-act="' + esc(a.id) + '">'
-           + esc(act.label) + '</button>';
+      if (!act) return a.title;
+      return act.label;
     }
 
     function card(a) {
-      var drill = DRILLABLE[a.id];
-      var tag = drill ? 'button' : 'article';
       return ''
-        + '<' + tag + ' class="alert alert--' + esc(a.severity) + (a.grounded ? '' : ' alert--ungrounded')
-        +   (drill ? ' alert--drill" data-drill="' + esc(drill) + '" type="button"' : '"') + '>'
+        + '<article class="alert alert--' + esc(a.severity) + (a.grounded ? '' : ' alert--ungrounded')
+        +   (a.action || DRILLABLE[a.id] ? ' alert--tap' : '') + '" data-card="' + esc(a.id) + '">'
         +   '<header class="alert-head">'
         +     '<span class="alert-dot" aria-hidden="true"></span>'
         +     '<h2 class="alert-title">' + esc(a.title) + '</h2>'
-        +     (drill ? '<span class="alert-go" aria-hidden="true">›</span>' : '')
+        +     (a.action || DRILLABLE[a.id]
+                ? '<button class="alert-go" type="button" data-card-open="' + esc(a.id) + '"'
+                  + ' aria-label="' + esc(cardJobLabel(a)) + '">›</button>'
+                : '')
         +   '</header>'
         +   '<p class="alert-headline">' + esc(a.headline) + '</p>'
         +   '<p class="alert-detail">' + esc(a.detail) + '</p>'
@@ -431,11 +454,40 @@
             '<details class="alert-rule"><summary>Why</summary><p>'
         +   esc(a.rule) + '</p></details>'
         +   '<footer class="alert-foot">'
-        +     (a.action ? actionCtl(a) : '')
         +     '<a class="alert-src" href="' + esc(a.source.url) + '" target="_blank" rel="noopener noreferrer">'
         +       esc(a.source.label) + ' ↗</a>'
         +   '</footer>'
-        + '</' + tag + '>';
+        + '</article>';
+    }
+
+    /**
+     * Open a card's own screen. Routes through the tab bar when it is visible
+     * so the phone's bottom nav stays in step with what is on screen, and
+     * falls back to rendering directly on desktop where there is no tab bar.
+     */
+    function renderDrill(kind) {
+      if (kind === 'quarterly') { renderQuarterly(); return; }
+      if (kind === 'notifications') {
+        var tab = document.querySelector('.tab[data-tab="notifications"]');
+        if (tab && getComputedStyle(document.getElementById('tabbar')).display !== 'none') tab.click();
+        else renderNotifications();
+      }
+    }
+
+    /**
+     * Run a card's single job. Drillable cards open their screen; everything
+     * else runs the action the catalog gave it. `fetch` still works from here
+     * even though no drillable card uses it today, so a future non-drillable
+     * fetch card needs no new wiring.
+     */
+    function runCardJob(id, el) {
+      var drill = DRILLABLE[id];
+      if (drill) { renderDrill(drill); return; }
+      var al = ALERTS.filter(function (x) { return x.id === id; })[0];
+      if (!al || !al.action) return;
+      if (al.action.kind === 'task')      { startTask({ say: al.action.say }); return; }
+      if (al.action.kind === 'link')      { window.open(al.action.href, '_blank', 'noopener'); return; }
+      if (al.action.kind === 'fetch')     { runFetch(null, el); return; }
     }
 
     function renderAlerts() {
@@ -1117,16 +1169,13 @@
       if (e.target.closest('#notif-back')) { renderNotifications(); return; }
       var row = e.target.closest('[data-notif]');
       if (row) { renderNotifDetail(row.getAttribute('data-notif')); return; }
-      var act = e.target.closest('[data-act]');
-      if (act) {
-        e.stopPropagation();                    // the DEHú card is itself a button
-        var al = ALERTS.filter(function (x) { return x.id === act.getAttribute('data-act'); })[0];
-        if (!al || !al.action) return;
-        if (al.action.kind === 'fetch') {
-          runFetch(act);
-        } else if (al.action.kind === 'task') {
-          startTask({ say: al.action.say });
-        }
+      // Whole-card tap. The source link and the "Why" fold are real controls
+      // inside the card, so a tap that lands on either belongs to them — let
+      // the browser do its own thing rather than running the card's job.
+      var cardEl = e.target.closest('.alert--tap');
+      if (cardEl) {
+        if (e.target.closest('.alert-src') || e.target.closest('.alert-rule')) return;
+        runCardJob(cardEl.getAttribute('data-card'), cardEl);
         return;
       }
       var pick = e.target.closest('[data-task]');
@@ -1156,13 +1205,6 @@
           startTask(task);
         }
         return;
-      }
-      var drill = e.target.closest('[data-drill]');
-      if (drill && drill.getAttribute('data-drill') === 'quarterly') { renderQuarterly(); return; }
-      if (drill && drill.getAttribute('data-drill') === 'notifications') {
-        var tab = document.querySelector('.tab[data-tab="notifications"]');
-        if (tab && getComputedStyle(document.getElementById('tabbar')).display !== 'none') tab.click();
-        else renderNotifications();
       }
     });
 
