@@ -1,0 +1,355 @@
+/**
+ * Autónomo alert catalog — the six things that actually bite.
+ *
+ * Selection criterion was not "list Spanish tax obligations". It was: legal
+ * stakes × how often people get caught out × whether Sede can compute YOUR
+ * position rather than recite a rule at you. A card that cannot be grounded in
+ * this tenant's real data says so (`grounded:false`) instead of showing a
+ * plausible number — see [[feedback_no_simulations]]. Every date below is
+ * either statutory or derived from `now`; none is hardcoded from a prior
+ * deliverable, and each carries the source it came from.
+ *
+ * Researched 2026-08-09. Sources are on each entry and rendered in the UI, so
+ * a reader can check the claim rather than trust it.
+ *
+ * Deliberately left out: Modelo 720 / 721 (foreign assets and crypto over
+ * €50,000, filed 1 Jan – 31 Mar). It is a real obligation and the runner-up
+ * here, but it applies to a minority of autónomos and Sede cannot yet tell who
+ * from the data it holds, so it would be a rule recited at everyone. It belongs
+ * on this page the day the ForeignAsset projector has something to say.
+ */
+
+export type AlertSeverity = 'urgent' | 'due' | 'watch' | 'info' | 'unknown';
+
+export interface AlertSource { label: string; url: string }
+
+export interface AlertCard {
+  id:        string;
+  /** Short, user-side name. What the person controls, not what the system does. */
+  title:     string;
+  severity:  AlertSeverity;
+  /** The live line — a countdown, a date, a status. Derived, never invented. */
+  headline:  string;
+  /** What happens if it is missed, or what to do next. One sentence. */
+  detail:    string;
+  /** The rule itself, so the card is checkable rather than authoritative. */
+  rule:      string;
+  source:    AlertSource;
+  /** False when Sede lacks the data to compute this tenant's position. */
+  grounded:  boolean;
+  /** Present when there is somewhere useful to go. */
+  action?:   { label: string; href: string };
+}
+
+// ---------------------------------------------------------------------------
+// Date helpers — pure, UTC-safe, no dependencies
+// ---------------------------------------------------------------------------
+
+const DAY = 86_400_000;
+
+function d(y: number, m: number, day: number): Date {
+  return new Date(Date.UTC(y, m - 1, day));
+}
+
+/**
+ * Whole calendar days from `now` to `then`. Negative once `then` has passed.
+ *
+ * BOTH ends are normalised to UTC midnight. A certificate's notAfter carries a
+ * real time of day, so comparing it raw against midnight-today makes the
+ * countdown depend on the hour — "expires in 30 days" would become 31 for a
+ * certificate that lapses at noon. A countdown of calendar days should not
+ * care what time it is.
+ */
+function daysUntil(now: Date, then: Date): number {
+  const a = Date.UTC(now.getUTCFullYear(),  now.getUTCMonth(),  now.getUTCDate());
+  const b = Date.UTC(then.getUTCFullYear(), then.getUTCMonth(), then.getUTCDate());
+  return Math.round((b - a) / DAY);
+}
+
+function fmt(date: Date): string {
+  return date.toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
+/** "in 12 days" / "today" / "8 days ago" — one phrasing everywhere. */
+function countdown(n: number): string {
+  if (n === 0) return 'today';
+  if (n === 1) return 'tomorrow';
+  if (n > 0)   return `in ${n} days`;
+  return `${Math.abs(n)} days ago`;
+}
+
+function severityFromDays(n: number): AlertSeverity {
+  if (n < 0)  return 'info';
+  if (n <= 7) return 'urgent';
+  if (n <= 30) return 'due';
+  return 'watch';
+}
+
+// ---------------------------------------------------------------------------
+// 1 — Quarterly self-assessments (303 / 130)
+// ---------------------------------------------------------------------------
+
+/**
+ * Filing windows open on the 1st. Q1–Q3 close on the 20th of April, July and
+ * October — but the FOURTH quarter closes on 30 January, not the 20th.
+ *
+ * ⚠️ That asymmetry is the whole reason this function exists rather than
+ * reading the recurrence out of src/agents/aeat/calendario/catalog.ts. That
+ * catalog models 303 and 130 as `dueMonths:[4,7,10,1], dueDayOfMonth:20`,
+ * which is wrong for January by ten days, and its `Recurrence` type has a
+ * single dueDayOfMonth so it cannot currently express the exception. Fixing it
+ * there means changing a type the calendario graph reads, so it is written up
+ * rather than changed as a side effect of this card.
+ */
+export function nextQuarterlyDeadline(now: Date): Date {
+  const y = now.getUTCFullYear();
+  const candidates = [d(y, 1, 30), d(y, 4, 20), d(y, 7, 20), d(y, 10, 20), d(y + 1, 1, 30)];
+  return candidates.find((c) => daysUntil(now, c) >= 0) ?? d(y + 1, 1, 30);
+}
+
+// ---------------------------------------------------------------------------
+// 2 — RETA contribution-base change windows
+// ---------------------------------------------------------------------------
+
+/**
+ * Six windows a year. A request lands in the window it is made in and takes
+ * effect on the 1st of the following stated month.
+ */
+const RETA_WINDOWS: Array<{ closesMonth: number; closesDay: number; effectiveLabel: string }> = [
+  { closesMonth: 2,  closesDay: 28, effectiveLabel: '1 March' },      // Jan 1 – last day of Feb
+  { closesMonth: 4,  closesDay: 30, effectiveLabel: '1 May' },
+  { closesMonth: 6,  closesDay: 30, effectiveLabel: '1 July' },
+  { closesMonth: 8,  closesDay: 31, effectiveLabel: '1 September' },
+  { closesMonth: 10, closesDay: 31, effectiveLabel: '1 November' },
+  { closesMonth: 12, closesDay: 31, effectiveLabel: '1 January' },
+];
+
+export function currentRetaWindow(now: Date): { closes: Date; effectiveLabel: string } {
+  const y = now.getUTCFullYear();
+  // Leap-safe: February closes on the last day of the month, whatever it is.
+  const lastOfFeb = new Date(Date.UTC(y, 2, 0)).getUTCDate();
+  for (const w of RETA_WINDOWS) {
+    const day = w.closesMonth === 2 ? lastOfFeb : w.closesDay;
+    const closes = d(y, w.closesMonth, day);
+    if (daysUntil(now, closes) >= 0) return { closes, effectiveLabel: w.effectiveLabel };
+  }
+  return { closes: d(y + 1, 2, new Date(Date.UTC(y + 1, 2, 0)).getUTCDate()), effectiveLabel: '1 March' };
+}
+
+// ---------------------------------------------------------------------------
+// 3 — Renta campaign
+// ---------------------------------------------------------------------------
+
+/**
+ * The 2025 campaign ran 8 April – 30 June 2026. Later campaigns keep the
+ * April–June shape but AEAT fixes the exact days each year by Orden, so we
+ * only assert precise dates for a campaign that has been published.
+ */
+const RENTA_2025 = { opens: d(2026, 4, 8), closes: d(2026, 6, 30), taxYear: 2025 };
+
+// ---------------------------------------------------------------------------
+// 4 — VeriFactu
+// ---------------------------------------------------------------------------
+
+/** RDL 15/2025 (BOE 3 Dec 2025) postponed this a second time. */
+const VERIFACTU_AUTONOMO_START = d(2027, 7, 1);   // IRPF filers
+const VERIFACTU_SOCIEDAD_START = d(2027, 1, 1);   // Impuesto sobre Sociedades
+
+// ---------------------------------------------------------------------------
+// Build
+// ---------------------------------------------------------------------------
+
+export interface AlertInputs {
+  now: Date;
+  /** From the certificate the user signed in with. Null when unknown. */
+  certNotAfter?: Date | null;
+  /** Unread DEHú items, when a live pull has actually happened. */
+  dehu?: { connected: boolean; pending?: number; oldestDeposited?: Date | null };
+}
+
+export function buildAlerts(input: AlertInputs): AlertCard[] {
+  const now = input.now;
+  const cards: AlertCard[] = [];
+
+  // ── 1. DEHú — the ten-day clock ────────────────────────────────────────
+  // Highest stakes on this page: the clock runs whether or not anyone opens
+  // the notification, and it runs in calendar days.
+  {
+    const connected = !!input.dehu?.connected;
+    const pending = input.dehu?.pending ?? 0;
+    cards.push({
+      id: 'dehu-10-day',
+      title: 'Unopened official notifications',
+      severity: !connected ? 'unknown' : pending > 0 ? 'urgent' : 'info',
+      headline: !connected
+        ? 'Not connected'
+        : pending > 0
+          ? `${pending} waiting`
+          : 'Nothing waiting',
+      detail: !connected
+        ? 'Connect DEHú so Sede can watch the ten-day clock for you. Until then nobody is watching it.'
+        : pending > 0
+          ? 'Open these before day ten. After that the appeal and payment clocks are already running.'
+          : 'Sede checked DEHú and found nothing pending.',
+      rule: 'A notification left unopened in DEHú is treated as legally served after 10 calendar '
+          + 'days — weekends and holidays included. Deadlines to appeal, claim or pay start from '
+          + 'that date whether or not you read it. Electronic notification is mandatory for autónomos.',
+      source: {
+        label: 'Agencia Tributaria can seize accounts over unread notifications',
+        url: 'https://www.autonomosyemprendedor.es/articulo/pymes/agencia-tributaria-puede-embargar-autonomos-han-revisado-notificaciones-diez-dias/20260514181519053756.html',
+      },
+      grounded: connected,
+      action: { label: connected ? 'Open DEHú' : 'Connect DEHú', href: '#integrations' },
+    });
+  }
+
+  // ── 2. Digital certificate expiry ──────────────────────────────────────
+  // Sede knows this exactly — it is the certificate you signed in with.
+  {
+    const notAfter = input.certNotAfter ?? null;
+    if (notAfter) {
+      const left = daysUntil(now, notAfter);
+      const renewOpens = new Date(notAfter.getTime() - 60 * DAY);
+      const inRenewalWindow = left <= 60 && left >= 0;
+      cards.push({
+        id: 'cert-expiry',
+        title: 'Your digital certificate',
+        severity: left < 0 ? 'urgent' : left <= 60 ? 'urgent' : left <= 120 ? 'due' : 'watch',
+        headline: left < 0 ? `Expired ${countdown(left)}` : `Expires ${countdown(left)}`,
+        detail: left < 0
+          ? 'Expired certificates cannot be renewed. You will need to request a new one and accredit your identity in person again.'
+          : inRenewalWindow
+            ? 'Renewal is open now and runs entirely online while the certificate is still valid. Do it before it lapses.'
+            : `Renewal opens on ${fmt(renewOpens)}. It can only be done in the 60 days before expiry.`,
+        rule: 'FNMT personal certificates are valid for 2 years (4 years if issued before 2025). '
+            + 'They can be renewed online only during the 60 calendar days before expiry, and only '
+            + 'while still valid. Once expired, renewal is impossible and the process restarts with '
+            + 'in-person accreditation.',
+        source: {
+          label: 'FNMT — when to renew a personal certificate',
+          url: 'https://www.sede.fnmt.gob.es/preguntas-frecuentes/certificado-de-persona-fisica/-/asset_publisher/eIal9z2VE0Kb/content/1158-cuando-he-de-renovar-mi-certificado-',
+        },
+        grounded: true,
+      });
+    } else {
+      cards.push({
+        id: 'cert-expiry',
+        title: 'Your digital certificate',
+        severity: 'unknown',
+        headline: 'Expiry unknown',
+        detail: 'Sign in with your certificate and Sede will track the renewal window for you.',
+        rule: 'FNMT personal certificates are valid for 2 years (4 years if issued before 2025) and '
+            + 'can only be renewed online in the 60 days before expiry, while still valid.',
+        source: {
+          label: 'FNMT — when to renew a personal certificate',
+          url: 'https://www.sede.fnmt.gob.es/preguntas-frecuentes/certificado-de-persona-fisica/-/asset_publisher/eIal9z2VE0Kb/content/1158-cuando-he-de-renovar-mi-certificado-',
+        },
+        grounded: false,
+      });
+    }
+  }
+
+  // ── 3. Quarterly self-assessments ──────────────────────────────────────
+  {
+    const due = nextQuarterlyDeadline(now);
+    const left = daysUntil(now, due);
+    cards.push({
+      id: 'quarterly-303-130',
+      title: 'Quarterly VAT and income tax',
+      severity: severityFromDays(left),
+      headline: `Due ${countdown(left)}`,
+      detail: `Modelo 303 (VAT) and Modelo 130 (IRPF payment on account) for the closing quarter, `
+            + `filed by ${fmt(due)}.`,
+      rule: 'Windows open on the 1st and close on the 20th of April, July and October. The fourth '
+          + 'quarter is the exception: it closes on 30 January. Direct debit closes five days '
+          + 'earlier than the filing deadline. Filing late of your own accord costs a 1% surcharge '
+          + 'plus 1% for each further month, up to 12 months; if the Agencia asks first, the '
+          + 'penalty is 50–150% instead.',
+      source: {
+        label: 'Cuéntica — calendario fiscal 2026 para autónomos',
+        url: 'https://cuentica.com/asesoria/calendario-fiscal-2026-autonomos-empresas/',
+      },
+      grounded: true,
+      action: { label: 'Open the tax calendar', href: '#agent:sede' },
+    });
+  }
+
+  // ── 4. RETA contribution base ──────────────────────────────────────────
+  {
+    const w = currentRetaWindow(now);
+    const left = daysUntil(now, w.closes);
+    cards.push({
+      id: 'reta-base-window',
+      title: 'Change your social security base',
+      severity: severityFromDays(left),
+      headline: `Window closes ${countdown(left)}`,
+      detail: `Ask by ${fmt(w.closes)} and the new base applies from ${w.effectiveLabel}. `
+            + 'Getting it wrong is not free: the year is settled against your real income afterwards.',
+      rule: 'Contributions are based on real income. You may change your base up to 6 times a year, '
+          + 'in windows closing at the end of February, April, June, August, October and December. '
+          + 'In 2026 there are 15 brackets from €200 to €590 a month, and the MEI rises to 0.9%.',
+      source: {
+        label: 'Infoautónomos — bases y tipos de cotización 2026',
+        url: 'https://www.infoautonomos.com/seguridad-social/bases-y-tipos-de-cotizacion-en-el-regimen-de-autonomos/',
+      },
+      grounded: true,
+    });
+  }
+
+  // ── 5. Renta — the threshold that does not protect you ─────────────────
+  {
+    const openLeft  = daysUntil(now, RENTA_2025.opens);
+    const closeLeft = daysUntil(now, RENTA_2025.closes);
+    const open = openLeft <= 0 && closeLeft >= 0;
+    const done = closeLeft < 0;
+    cards.push({
+      id: 'renta-obligation',
+      title: 'Annual income tax return',
+      severity: done ? 'info' : open ? severityFromDays(closeLeft) : 'watch',
+      headline: done
+        ? `${RENTA_2025.taxYear} campaign closed`
+        : open ? `Closes ${countdown(closeLeft)}` : `Opens ${countdown(openLeft)}`,
+      detail: done
+        ? `The ${RENTA_2025.taxYear} campaign ran ${fmt(RENTA_2025.opens)} to ${fmt(RENTA_2025.closes)}. `
+          + 'The next one runs April to June; AEAT fixes the exact days each year.'
+        : `The ${RENTA_2025.taxYear} campaign runs ${fmt(RENTA_2025.opens)} to ${fmt(RENTA_2025.closes)}.`,
+      rule: 'Every autónomo must file, whatever they earned — including a year with no income or a '
+          + 'loss. The €22,000 and €15,876 thresholds people quote apply to employment income and '
+          + 'do not protect anyone who was registered as autónomo at any point in the year '
+          + '(Real Decreto-ley 13/2022).',
+      source: {
+        label: 'Infoautónomos — declaración de la renta de los autónomos',
+        url: 'https://www.infoautonomos.com/fiscalidad/declaracion-renta-autonomos/',
+      },
+      grounded: true,
+    });
+  }
+
+  // ── 6. VeriFactu — the deadline that moved ─────────────────────────────
+  // On this page because the common belief is wrong in the expensive
+  // direction: people are being sold urgent migrations for a 2026 date that
+  // no longer exists.
+  {
+    const left = daysUntil(now, VERIFACTU_AUTONOMO_START);
+    cards.push({
+      id: 'verifactu',
+      title: 'Invoicing software rules',
+      severity: left <= 180 ? 'due' : 'info',
+      headline: `Applies from ${fmt(VERIFACTU_AUTONOMO_START)}`,
+      detail: `${countdown(left).replace('in ', '')} away. If you were told July 2026, that date `
+            + 'was moved — but your invoicing software still has to be compliant by the new one.',
+      rule: 'Real Decreto-ley 15/2025 (BOE 3 December 2025) postponed VeriFactu a second time. '
+          + `Companies paying Impuesto sobre Sociedades start ${fmt(VERIFACTU_SOCIEDAD_START)}; `
+          + `autónomos filing IRPF start ${fmt(VERIFACTU_AUTONOMO_START)}.`,
+      source: {
+        label: 'ICAM — VeriFactu postponed to 2027',
+        url: 'https://web.icam.es/se-retrasa-al-2027-la-entrada-en-vigor-de-verifactu-la-nueva-normativa-de-facturacion-electronica/',
+      },
+      grounded: true,
+    });
+  }
+
+  return cards;
+}

@@ -1,20 +1,20 @@
 {
   "name": "sede",
   "version": "0.1.0",
-  "description": "Sede — Autónomo Management System for Spain (cert-authed agentic platform). Forked from Contra.",
+  "description": "Sede \u2014 Aut\u00f3nomo Management System for Spain (cert-authed agentic platform). Forked from Contra.",
   "type": "module",
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
-    "test": "node --import tsx --test tests/holded-units.test.mjs tests/holded-integration.test.mjs tests/calendar-contract.test.mjs tests/calendar-plan-graph.test.mjs tests/insights-contract.test.mjs tests/whatsapp-contract.test.mjs tests/email-dag-contract.test.mjs tests/email-clusters-contract.test.mjs tests/email-crosslinks-contract.test.mjs tests/email-ingest-pipeline.test.mjs tests/cert-login-units.test.mjs tests/passphrase-hint.test.mjs tests/session-cert-store.test.mjs tests/beckham-151.test.mjs",
+    "test": "node --import tsx --test tests/holded-units.test.mjs tests/holded-integration.test.mjs tests/calendar-contract.test.mjs tests/calendar-plan-graph.test.mjs tests/insights-contract.test.mjs tests/whatsapp-contract.test.mjs tests/email-dag-contract.test.mjs tests/email-clusters-contract.test.mjs tests/email-crosslinks-contract.test.mjs tests/email-ingest-pipeline.test.mjs tests/cert-login-units.test.mjs tests/passphrase-hint.test.mjs tests/session-cert-store.test.mjs tests/beckham-151.test.mjs tests/alerts-catalog.test.mjs",
     "test:cert-login": "node --import tsx --test tests/cert-login-units.test.mjs tests/passphrase-hint.test.mjs tests/session-cert-store.test.mjs",
     "test:beckham-151": "node --import tsx --test tests/beckham-151.test.mjs",
     "test:holded-bridge": "node --import tsx --test tests/holded-bridge.test.mjs",
-    "test:email-ingest":      "node --import tsx --test tests/email-ingest-pipeline.test.mjs",
-    "test:email-dag":        "node --import tsx --test tests/email-dag-contract.test.mjs",
-    "test:email-clusters":   "node --import tsx --test tests/email-clusters-contract.test.mjs",
+    "test:email-ingest": "node --import tsx --test tests/email-ingest-pipeline.test.mjs",
+    "test:email-dag": "node --import tsx --test tests/email-dag-contract.test.mjs",
+    "test:email-clusters": "node --import tsx --test tests/email-clusters-contract.test.mjs",
     "test:email-crosslinks": "node --import tsx --test tests/email-crosslinks-contract.test.mjs",
     "test:unit": "node --import tsx --test tests/holded-units.test.mjs",
     "test:integration": "node --import tsx --test tests/holded-integration.test.mjs",
@@ -23,7 +23,8 @@
     "test:insights": "node --import tsx --test tests/insights-contract.test.mjs",
     "test:whatsapp": "node --import tsx --test tests/whatsapp-contract.test.mjs",
     "reingest:holded": "node --import tsx scripts/holded-reingest.mjs",
-    "reprovision": "node --import tsx scripts/reprovision-agents.mjs"
+    "reprovision": "node --import tsx scripts/reprovision-agents.mjs",
+    "test:alerts": "node --import tsx --test tests/alerts-catalog.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.27.0",

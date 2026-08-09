@@ -53,8 +53,12 @@
       </div>
     </aside>
 
-    <!-- Main -->
-    <main class="main" id="main-area">
+    <!-- Content column. The top bar MUST live outside #main-area: app.js owns
+         that node and replaces its innerHTML wholesale when an agent is
+         opened, which would otherwise delete the only control that reopens
+         the drawer on a phone. -->
+    <div class="content">
+
       <!-- Phone-only bar. Desktop has no global header because each agent view
            renders its own; a second one would double up. -->
       <div class="topbar">
@@ -79,13 +83,21 @@
         <div class="tb-avatar" id="tb-avatar">·</div>
       </div>
 
-      <div class="empty-state" id="empty-state">
-        <div style="font-size:40px">✦</div>
-        <h2>Welcome to Sede</h2>
-        <p>Pick an agent to start, or connect a source to unlock more.</p>
-      </div>
-    </main>
+      <main class="main" id="main-area">
+        <!-- Home. Replaced wholesale by app.js once an agent is opened. -->
+        <div class="home">
+          <div class="home-head">
+            <h1>What needs watching</h1>
+            <p>Six deadlines that cost autónomos money. Dates are worked out from
+               your certificate and today, not from a saved snapshot.</p>
+          </div>
+          <div class="alerts" id="alerts" aria-busy="true">
+            <div class="alerts-loading">Working out your dates…</div>
+          </div>
+        </div>
+      </main>
 
+    </div>
   </div>
 
   <!-- Onboarding modal (shown when onboardingStatus != 'active') -->
@@ -148,6 +160,54 @@
         if (el && me && me.name) el.textContent = me.name.trim().charAt(0).toUpperCase();
       })
       .catch(function () { /* the bar is chrome; a missing initial is not an error */ });
+  })();
+
+  // Home alerts. Every value is computed server-side in core/alerts/catalog.ts
+  // from this tenant's real data plus the statutory calendar, so this renders
+  // and does not calculate. A card the server could not ground arrives with
+  // grounded:false and is shown as unknown rather than filled with a guess.
+  (function () {
+    var host = document.getElementById('alerts');
+    if (!host) return;
+
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+      });
+    }
+
+    function card(a) {
+      return ''
+        + '<article class="alert alert--' + esc(a.severity) + (a.grounded ? '' : ' alert--ungrounded') + '">'
+        +   '<header class="alert-head">'
+        +     '<span class="alert-dot" aria-hidden="true"></span>'
+        +     '<h2 class="alert-title">' + esc(a.title) + '</h2>'
+        +   '</header>'
+        +   '<p class="alert-headline">' + esc(a.headline) + '</p>'
+        +   '<p class="alert-detail">' + esc(a.detail) + '</p>'
+        +   '<p class="alert-rule">' + esc(a.rule) + '</p>'
+        +   '<footer class="alert-foot">'
+        +     '<a class="alert-src" href="' + esc(a.source.url) + '" target="_blank" rel="noopener noreferrer">'
+        +       esc(a.source.label) + ' ↗</a>'
+        +   '</footer>'
+        + '</article>';
+    }
+
+    fetch('/api/alerts', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        host.removeAttribute('aria-busy');
+        var list = (d && d.alerts) || [];
+        host.innerHTML = list.length
+          ? list.map(card).join('')
+          : '<div class="alerts-loading">No alerts to show.</div>';
+      })
+      .catch(function (e) {
+        host.removeAttribute('aria-busy');
+        // An empty screen is an invitation to act, and a failure says what to do.
+        host.innerHTML = '<div class="alerts-loading">Could not work out your dates ('
+          + esc(e.message) + '). Reload to try again.</div>';
+      });
   })();
   </script>
 

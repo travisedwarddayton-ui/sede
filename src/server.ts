@@ -1504,6 +1504,58 @@ app.get('/api/profile', requireAuthApi, async (req, res) => {
   }
 });
 
+/**
+ * The six alerts on the home page.
+ *
+ * Computed server-side from this tenant's real data plus the statutory
+ * calendar — never from a stored snapshot, so a card cannot go stale. A card
+ * Sede cannot ground returns `grounded:false` and the UI says "not connected"
+ * rather than showing a number nobody derived.
+ */
+app.get('/api/alerts', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) { res.status(401).json({ error: 'no tenant' }); return; }
+
+    const [{ buildAlerts }, { getProfile }] = await Promise.all([
+      import('./core/alerts/catalog.js'),
+      import('./core/profile/profile.js'),
+    ]);
+
+    const profile: any = await getProfile(user.tenantId).catch(() => null);
+
+    // Certificate expiry: prefer the profile, fall back to the persons doc the
+    // cert-login persist step stamps. Either way it is the real notAfter off
+    // the certificate this user signed in with.
+    let certNotAfter: Date | null = null;
+    const fromProfile = profile?.identity?.certIdentity?.notAfter;
+    if (fromProfile) certNotAfter = new Date(fromProfile);
+    if (!certNotAfter) {
+      const persons = await personsCol();
+      const p: any = await persons.findOne(
+        { tenantId: user.tenantId },
+        { projection: { _id: 0, certIdentity: 1 } },
+      );
+      if (p?.certIdentity?.notAfter) certNotAfter = new Date(p.certIdentity.notAfter);
+    }
+
+    const dehuSrc = profile?.sources?.dehu;
+    res.json({
+      generatedAt: new Date().toISOString(),
+      alerts: buildAlerts({
+        now: new Date(),
+        certNotAfter,
+        dehu: {
+          connected: !!dehuSrc?.connected,
+          pending:   dehuSrc?.unreadCount ?? 0,
+        },
+      }),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
 app.post('/api/aeat/download', requireAuthApi, async (req, res) => {
   try {
     const user = (req.session as any).user as { tenantId?: string } | undefined;
