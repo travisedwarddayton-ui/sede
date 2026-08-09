@@ -448,16 +448,15 @@
         +   '</header>'
         +   '<p class="alert-headline">' + esc(a.headline) + '</p>'
         +   '<p class="alert-detail">' + esc(a.detail) + '</p>'
-        +   // The rule used to hang here behind a "Why" fold. It is reference
-            // material, and on a card that is now tappable end to end it was
-            // also a second control competing for the tap. `rule` still ships
-            // on every card from the catalog, so the drill-in or Ask Sede can
-            // surface it; the face of the card no longer carries it.
-            '<footer class="alert-foot">'
-        +     '<a class="alert-src" href="' + esc(a.source.url) + '" target="_blank" rel="noopener noreferrer">'
-        +       esc(a.source.label) + ' ↗</a>'
-        +   '</footer>'
         + '</article>';
+      // The card carried two more things and now carries neither: the rule,
+      // behind a "Why" fold, and the source link. Both were reference material
+      // on a surface whose job is to say what is true today, and both were
+      // controls competing with a card that is tappable end to end. `rule` and
+      // `source` still ship on every card from the catalog, so the drill-in or
+      // Ask Sede can cite them; the face of the card carries state, consequence
+      // and nothing else. Nothing interactive is left inside the article, which
+      // is what finally makes the whole surface a single unambiguous target.
     }
 
     /**
@@ -1171,12 +1170,10 @@
       if (e.target.closest('#notif-back')) { renderNotifications(); return; }
       var row = e.target.closest('[data-notif]');
       if (row) { renderNotifDetail(row.getAttribute('data-notif')); return; }
-      // Whole-card tap. The source link is the one real control left inside the
-      // card, so a tap that lands on it belongs to it — let the browser do its
-      // own thing rather than running the card's job.
+      // Whole-card tap. Nothing interactive lives inside the card any more, so
+      // there is no tap to hand back to a nested control.
       var cardEl = e.target.closest('.alert--tap');
       if (cardEl) {
-        if (e.target.closest('.alert-src')) return;
         runCardJob(cardEl.getAttribute('data-card'), cardEl);
         return;
       }

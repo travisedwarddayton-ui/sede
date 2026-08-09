@@ -2664,10 +2664,6 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
 .alert-headline { font-size: 21px; font-weight: 700; letter-spacing: -.3px; color: var(--ink); line-height: 1.2; }
 .alert-detail { font-size: 14px; color: var(--ink); line-height: 1.5; }
 
-.alert-foot { margin-top: auto; padding-top: 4px; }
-.alert-src { font-size: 12px; color: var(--brand); font-weight: 600; }
-.alert-src:hover { text-decoration: underline; }
-
 /* Severity is carried by one dot and one headline colour. Deliberately not by
    card background: six tinted cards would read as decoration and the urgent
    one would stop standing out. */
@@ -2918,12 +2914,10 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
 .agentcard-text span { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 .agentcard-go { margin-left: auto; color: var(--muted); font-size: 20px; }
 
-/* ── Resolution action ─────────────────────────────────────────────────────
-   The footer is now the citation alone. The action used to sit here as a
-   filled button, which meant a tappable card carried a second, competing tap
-   target -- and, being a button inside a button, invalid markup that needed a
-   stopPropagation to work at all. The tap is the card; the footer cites it. */
-.alert-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: auto; padding-top: 12px; }
+/* The card footer is gone. It held a filled action button, then just the
+   citation, and each was a second tap target on a card that is tappable end to
+   end -- the button version was also a button inside a button, invalid markup
+   that needed a stopPropagation to work at all. The tap is the card. */
 
 /* A failed read must not look like an empty inbox. */
 .fetch-note {
@@ -3042,17 +3036,15 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
 .pcard.idem.bad { border-left: 3px solid var(--down); }
 
 /* ── Density ───────────────────────────────────────────────────────────────
-   One card was filling a phone screen. The rule text was the bulk of it and
-   folded away behind a "Why" summary; it is off the card entirely now, so what
-   is left is the state, the consequence and the citation. `rule` still ships
-   from the catalog for whatever surfaces it next. */
+   One card was filling a phone screen. The rule text was the bulk of it, folded
+   away behind a "Why" summary, and the source link sat under it; both are off
+   the card entirely now. What is left is the state and the consequence. `rule`
+   and `source` still ship from the catalog for whatever surfaces them next. */
 
 /* Tighter cards so more than one obligation is visible at a time. */
 .alert { padding: 15px 16px 13px; gap: 6px; }
 .alert-headline { font-size: 19px; }
 .alert-detail { font-size: 13.5px; }
-.alert-foot { padding-top: 10px; gap: 8px; }
-.alert-src { font-size: 11.5px; font-weight: 500; }
 .home-head p { font-size: 13.5px; }
 @media (max-width: 760px) { .alerts { gap: 10px; } }
 
