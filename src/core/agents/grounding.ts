@@ -25,6 +25,7 @@
  */
 
 import type { UserProfile } from '../profile/types.js';
+import { PORTAL_REGISTRY } from '../login/portals.js';
 
 /** What actually settles each gap, so the agent never has to guess or ask. */
 const RESOLVER: Record<string, string> = {
@@ -121,7 +122,22 @@ export function buildGroundingBlock(profile: UserProfile | null): string {
   }
 
   // ── Sources ───────────────────────────────────────────────────────────
-  const ALL = ['aeat', 'dehu', 'segsocial', 'dgt', 'ajuntament', 'holded'];
+  // DERIVED, never listed. A literal array here was already wrong — it omitted
+  // extranjería — and it would silently omit every source added after it,
+  // leaving the agent unaware that a system exists at all. The union below
+  // means registering a portal is the ONLY step needed for the agent to know
+  // about it:
+  //
+  //   PORTAL_REGISTRY   every gov portal Sede models
+  //   AEAT              read over mTLS, so it has no portal entry
+  //   profile.sources   anything already recorded, including integrations
+  //                     like Holded that arrive from the integration catalog
+  const knownSources = new Set<string>([
+    ...Object.keys(PORTAL_REGISTRY),
+    'aeat',
+    ...Object.keys(src ?? {}),
+  ]);
+  const ALL = [...knownSources].sort();
   const connected = ALL.filter((k) => src?.[k]?.connected);
   const missing   = ALL.filter((k) => !src?.[k]?.connected);
   known.push(connected.length

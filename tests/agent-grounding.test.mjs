@@ -119,7 +119,16 @@ describe('grounding — generalises across situations', () => {
   test('connected sources are listed, and only the real gaps are flagged', () => {
     const b = block(PERSONAS.employee);
     assert.match(b, /Connected sources: aeat, dehu/);
-    assert.match(b, /Not connected: segsocial, dgt, ajuntament, holded/);
+    // The not-connected list is DERIVED from the portal registry, so asserting
+    // its exact membership would pin the test to today's registry and fail the
+    // moment a portal is added — which is precisely the behaviour we want.
+    // Assert the invariant instead: unconnected portals are named, connected
+    // ones are not repeated as gaps.
+    const gaps = (b.match(/Not connected: ([^.]+)\./) || [])[1] || '';
+    assert.ok(gaps.includes('dgt'), 'an unconnected portal must be named');
+    assert.ok(gaps.includes('ajuntament'), 'an unconnected portal must be named');
+    assert.ok(!gaps.includes('dehu'), 'a connected source must not be listed as a gap');
+    assert.ok(!/\baeat\b/.test(gaps), 'a connected source must not be listed as a gap');
   });
 
   test('every persona is told not to ask for what is already known', () => {
@@ -172,5 +181,27 @@ describe('grounding — history is not evidence', () => {
       assert.match(b, /EARLIER REPLIES IN THIS THREAD ARE NOT EVIDENCE/, name);
       assert.match(b, /block is right and you were wrong/, name);
     }
+  });
+});
+
+describe('grounding — source list is derived, not listed', () => {
+  const bare = { identity: { nif: 'X1234567L' }, fiscal: {}, sources: {} };
+
+  test('every modelled gov portal is named, including extranjeria', () => {
+    const b = buildGroundingBlock(bare);
+    for (const p of ['aeat', 'dehu', 'seg-social', 'dgt', 'ajuntament', 'extranjeria']) {
+      assert.ok(b.includes(p), `${p} missing — the agent does not know it exists`);
+    }
+  });
+
+  test('a source present only in the profile is picked up without a code change', () => {
+    // Holded arrives from the integration catalog, not the portal registry.
+    const b = buildGroundingBlock({ ...bare, sources: { holded: { connected: true } } });
+    assert.match(b, /Connected sources: holded/);
+  });
+
+  test('an unknown future source appears automatically once it writes a profile entry', () => {
+    const b = buildGroundingBlock({ ...bare, sources: { catastro: { connected: false } } });
+    assert.ok(b.includes('catastro'), 'a new source must not require editing grounding.ts');
   });
 });
