@@ -448,12 +448,12 @@
         +   '</header>'
         +   '<p class="alert-headline">' + esc(a.headline) + '</p>'
         +   '<p class="alert-detail">' + esc(a.detail) + '</p>'
-        +   // The rule is the bulk of the words and nobody reads a legal
-            // paragraph on a phone. It stays — a card without its rule is
-            // unverifiable — but it is folded away until asked for.
-            '<details class="alert-rule"><summary>Why</summary><p>'
-        +   esc(a.rule) + '</p></details>'
-        +   '<footer class="alert-foot">'
+        +   // The rule used to hang here behind a "Why" fold. It is reference
+            // material, and on a card that is now tappable end to end it was
+            // also a second control competing for the tap. `rule` still ships
+            // on every card from the catalog, so the drill-in or Ask Sede can
+            // surface it; the face of the card no longer carries it.
+            '<footer class="alert-foot">'
         +     '<a class="alert-src" href="' + esc(a.source.url) + '" target="_blank" rel="noopener noreferrer">'
         +       esc(a.source.label) + ' ↗</a>'
         +   '</footer>'
@@ -1131,17 +1131,17 @@
           if (items.length) {
             body = '<ul class="notif-list">' + items.map(notifRow).join('') + '</ul>';
           } else if (d.connected) {
-            body = '<div class="drill-empty"><p>Nothing pending.</p><p class="drill-empty-sub">'
-                 + 'Sede last checked DEHú on ' + esc(String(d.lastFetchAt || '').slice(0, 10) || 'an unknown date')
+            // Checked, and there is genuinely nothing. Say it in two words.
+            body = '<div class="drill-empty"><p>No items</p><p class="drill-empty-sub">'
+                 + 'Last checked ' + esc(String(d.lastFetchAt || '').slice(0, 10) || 'an unknown date')
                  + '.</p></div>';
           } else {
-            // Not the same as "nothing waiting", and must never look like it.
-            // Say that in the first line rather than explaining how Sede works:
-            // an empty screen is read as an empty inbox unless it says otherwise.
-            body = '<div class="drill-empty"><p>Not read yet</p>'
-                 + '<p class="drill-empty-sub">This is not an empty inbox. Nothing has been checked, '
-                 + 'so nothing has been ruled out. A notification counts as served ten calendar days '
-                 + 'after it arrives, opened or not.</p>'
+            // Nobody has looked, which is a different claim from "no items" and
+            // must never render as one. The rule is already in the screen's own
+            // subtitle, so this only has to draw the distinction and offer the
+            // read: one line, not a paragraph.
+            body = '<div class="drill-empty"><p>Nothing checked yet</p>'
+                 + '<p class="drill-empty-sub">Not the same as no items.</p>'
                  + '<button class="btn" id="notif-fetch">Check now</button></div>';
           }
           host.innerHTML = ''
@@ -1171,12 +1171,12 @@
       if (e.target.closest('#notif-back')) { renderNotifications(); return; }
       var row = e.target.closest('[data-notif]');
       if (row) { renderNotifDetail(row.getAttribute('data-notif')); return; }
-      // Whole-card tap. The source link and the "Why" fold are real controls
-      // inside the card, so a tap that lands on either belongs to them — let
-      // the browser do its own thing rather than running the card's job.
+      // Whole-card tap. The source link is the one real control left inside the
+      // card, so a tap that lands on it belongs to it — let the browser do its
+      // own thing rather than running the card's job.
       var cardEl = e.target.closest('.alert--tap');
       if (cardEl) {
-        if (e.target.closest('.alert-src') || e.target.closest('.alert-rule')) return;
+        if (e.target.closest('.alert-src')) return;
         runCardJob(cardEl.getAttribute('data-card'), cardEl);
         return;
       }

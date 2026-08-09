@@ -208,7 +208,7 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
       detail: !connected
         // Never explain the machinery. The one thing this line has to prevent
         // is a blank card reading as a clear inbox, so it says that outright.
-        ? 'This is not an empty inbox. Nothing has been checked, so nothing has been ruled out.'
+        ? 'Nothing has been checked. That is not the same as no items.'
         : pending > 0
           ? 'Open these before day ten. After that the appeal and payment clocks are already running.'
           : 'Sede checked DEHú and found nothing pending.',

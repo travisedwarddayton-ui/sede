@@ -2664,12 +2664,6 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
 .alert-headline { font-size: 21px; font-weight: 700; letter-spacing: -.3px; color: var(--ink); line-height: 1.2; }
 .alert-detail { font-size: 14px; color: var(--ink); line-height: 1.5; }
 
-/* The rule sits quiet and last on purpose. It is what makes the card
-   checkable rather than authoritative, but nobody reads it first. */
-.alert-rule {
-  font-size: 12.5px; color: var(--muted); line-height: 1.55;
-  border-top: 1px solid var(--line); padding-top: 10px; margin-top: 2px;
-}
 .alert-foot { margin-top: auto; padding-top: 4px; }
 .alert-src { font-size: 12px; color: var(--brand); font-weight: 600; }
 .alert-src:hover { text-decoration: underline; }
@@ -3048,19 +3042,10 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
 .pcard.idem.bad { border-left: 3px solid var(--down); }
 
 /* ── Density ───────────────────────────────────────────────────────────────
-   One card was filling a phone screen. The rule text is the bulk of it and is
-   reference material, not something anyone reads on arrival — so it folds
-   away. It is NOT deleted: a card whose claim cannot be checked is worse than
-   a wordy one. */
-details.alert-rule { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 2px; }
-details.alert-rule > summary {
-  cursor: pointer; list-style: none; font-size: 12.5px; font-weight: 600;
-  color: var(--muted); padding: 2px 0;
-}
-details.alert-rule > summary::-webkit-details-marker { display: none; }
-details.alert-rule > summary::after { content: ' ›'; display: inline-block; transition: transform .15s; }
-details.alert-rule[open] > summary::after { transform: rotate(90deg); }
-details.alert-rule > p { font-size: 12.5px; color: var(--muted); line-height: 1.55; margin-top: 7px; }
+   One card was filling a phone screen. The rule text was the bulk of it and
+   folded away behind a "Why" summary; it is off the card entirely now, so what
+   is left is the state, the consequence and the citation. `rule` still ships
+   from the catalog for whatever surfaces it next. */
 
 /* Tighter cards so more than one obligation is visible at a time. */
 .alert { padding: 15px 16px 13px; gap: 6px; }
