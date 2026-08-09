@@ -51,3 +51,33 @@ Two separate defects, do not conflate them:
 
 Step 1 is already built and failing on the browser transport. Step 3 needs no
 certificate at all and is the cheapest real win available.
+
+
+## Iteration 4 — redirects followed, and why it still is not enough
+
+Following Location manually on the mTLS path turns all four 3xx into 200s with
+real content:
+
+    policia    200  certAccepted true   39,897 b  signedIn false
+    carpeta    200  certAccepted true    3,339 b  signedIn false
+    mercurio   200  certAccepted FALSE  58,809 b  -> /login (mentions TIE, expediente)
+    importass  200  certAccepted true   33,561 b  -> /Login/
+
+None is AUTHENTICATED. Every one lands on a login page.
+
+The reason is structural, and it explains AEAT being the odd one out: these
+portals authenticate through **Cl@ve SAML** — an interactive redirect chain
+between the portal, pasarela.clave.gob.es and AFIRMA. Plain mTLS cannot perform
+that handshake. AEAT is the only one that accepts a direct mTLS handshake with
+no Cl@ve in the path, which is exactly why it is the only one that works.
+
+### Consequence for the expediente number
+
+Mercurio's cert-authenticated "Mis expedientes" LISTS your files, so the number
+comes out of it — the user never needs to supply it. But reaching it requires
+the Cl@ve flow, therefore a browser, therefore defect 2.
+
+Everything now converges on ONE question: does Alpine's chromium honour
+Playwright `clientCertificates`? If not, the fix is swapping the Dockerfile to
+Playwright's own chromium build. That single change would open Mercurio,
+Carpeta, DEHu and Importass together.

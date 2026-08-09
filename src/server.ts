@@ -1646,7 +1646,19 @@ app.post('/api/residence/mtls-probe', requireAuthApi, async (req, res) => {
     const out: any[] = [];
     for (const h of HOSTS) {
       try {
-        const r = await aeatRequest(user.tenantId, { host: h.host, path: h.path, timeoutMs: 20000 });
+        // Follow Location manually — mtls-client does not auto-redirect, which
+        // is why three portals looked like auth failures when they were just
+        // 3xx. Cap the chain; a loop here would hang the request.
+        let r = await aeatRequest(user.tenantId, { host: h.host, path: h.path, timeoutMs: 20000 });
+        let hops = 0;
+        while (r.status >= 300 && r.status < 400 && hops++ < 5) {
+          const loc = String((r.headers as any)?.location ?? '');
+          if (!loc) break;
+          const u = new URL(loc, `https://${h.host}${h.path}`);
+          r = await aeatRequest(user.tenantId, {
+            host: u.hostname, path: u.pathname + u.search, timeoutMs: 20000,
+          });
+        }
         const t = String(r.text ?? '').replace(/\s+/g, ' ');
         out.push({
           id: h.id, status: r.status, certAccepted: r.certAccepted,
