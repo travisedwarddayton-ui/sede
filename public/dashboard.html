@@ -99,8 +99,9 @@
       <div class="home" id="home-board">
         <div class="home-head">
           <h1>What needs watching</h1>
-          <p>Six deadlines that cost autónomos money. Dates are worked out from
-             your certificate and today, not from a saved snapshot.</p>
+          <p>Anything due in the next 60 days, plus anything Sede cannot rule
+             out. Dates are worked out from your certificate and today, not from
+             a saved snapshot.</p>
         </div>
         <div class="alerts" id="alerts" aria-busy="true">
           <div class="alerts-loading">Working out your dates…</div>
@@ -460,6 +461,26 @@
     }
 
     /**
+     * One quiet line for everything outside the 60-day horizon.
+     *
+     * Filtering without saying so would be its own failure: a screen that shows
+     * two cards looks like a system that only knows about two things. This says
+     * how many are being held back and names the next one, in a sentence, with
+     * no card and no tap target.
+     */
+    function laterLine(later) {
+      if (!later.length) return '';
+      var dated = later
+        .filter(function (a) { return typeof a.dueInDays === 'number'; })
+        .sort(function (a, b) { return a.dueInDays - b.dueInDays; });
+      var next = dated[0];
+      return '<p class="alerts-later">'
+        + later.length + (later.length === 1 ? ' more is' : ' more are') + ' further out'
+        + (next ? '. Next: ' + esc(next.title) + ' in ' + next.dueInDays + ' days' : '')
+        + '.</p>';
+    }
+
+    /**
      * Open a card's own screen. Routes through the tab bar when it is visible
      * so the phone's bottom nav stays in step with what is on screen, and
      * falls back to rendering directly on desktop where there is no tab bar.
@@ -499,10 +520,21 @@
         .then(function (d) {
           host.removeAttribute('aria-busy');
           var list = (d && d.alerts) || [];
+          // ALERTS keeps every card, live or not: runCardJob and the drill-ins
+          // look up by id and must still find one that is only mentioned in the
+          // footer line.
           ALERTS = list;
-          host.innerHTML = list.length
-            ? list.map(card).join('')
-            : '<div class="alerts-loading">No alerts to show.</div>';
+
+          // Only what is live gets a card. A certificate 919 days from expiry
+          // is a fact about the future, not something that needs watching, and
+          // a screen that raises it teaches people to ignore the screen.
+          var live  = list.filter(function (a) { return a.live; });
+          var later = list.filter(function (a) { return !a.live; });
+
+          host.innerHTML = (live.length
+              ? live.map(card).join('')
+              : '<div class="alerts-none">Nothing due in the next 60 days.</div>')
+            + laterLine(later);
         })
         .catch(function (e) {
           host.removeAttribute('aria-busy');

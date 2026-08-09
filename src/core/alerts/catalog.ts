@@ -38,6 +38,27 @@ export interface AlertCard {
   /** False when Sede lacks the data to compute this tenant's position. */
   grounded:  boolean;
   /**
+   * Calendar days until this bites, negative once it has. Null when the card
+   * is not a countdown at all — an open exposure, or an obligation whose next
+   * date is not yet published.
+   */
+  dueInDays: number | null;
+  /**
+   * Whether this belongs on the alerts screen TODAY. A certificate 919 days
+   * from expiry is a fact about the future, not something that needs watching,
+   * and a screen that raises it teaches people to ignore the screen.
+   *
+   * True when either:
+   *   • it lands inside ALERT_HORIZON_DAYS, overdue included, or
+   *   • it is an exposure Sede cannot rule out — DEHú unread, certificate
+   *     expiry unknown. Those have no countdown but are live by nature: the
+   *     absence of a date is the problem.
+   *
+   * Everything else still ships in the payload, so the UI can say what is
+   * coming without putting a card up for it.
+   */
+  live:      boolean;
+  /**
    * How this gets RESOLVED. The value of this screen is not that it tells you
    * about a deadline — anyone can buy a calendar. It is that the next step is
    * one tap away and already framed.
@@ -102,6 +123,22 @@ function severityFromDays(n: number): AlertSeverity {
   if (n <= 7) return 'urgent';
   if (n <= 30) return 'due';
   return 'watch';
+}
+
+/**
+ * How near a deadline has to be before it is worth raising.
+ *
+ * Sixty days is not arbitrary here: it is the window in which every obligation
+ * on this page can still be acted on. An FNMT certificate can only be renewed
+ * in the 60 days before it expires, so before that there is genuinely nothing
+ * to do; a quarterly filing is preparable within a couple of months; a RETA
+ * window is at most two months long by construction.
+ */
+export const ALERT_HORIZON_DAYS = 60;
+
+/** Overdue counts as live. Something that has already bitten still needs saying. */
+function withinHorizon(days: number | null): boolean {
+  return days !== null && days <= ALERT_HORIZON_DAYS;
 }
 
 // ---------------------------------------------------------------------------
@@ -196,10 +233,22 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
   {
     const connected = !!input.dehu?.connected;
     const pending = input.dehu?.pending ?? 0;
+    // The ten-day clock on the oldest thing waiting, when a real pull gave us
+    // a deposit date. Without one there is no countdown to show, which is not
+    // the same as there being no urgency.
+    const oldest = input.dehu?.oldestDeposited ?? null;
+    const dehuDue = pending > 0 && oldest
+      ? daysUntil(now, new Date(oldest.getTime() + 10 * DAY))
+      : null;
     cards.push({
       id: 'dehu-10-day',
       title: 'Unopened official notifications',
       severity: !connected ? 'unknown' : pending > 0 ? 'urgent' : 'info',
+      dueInDays: dehuDue,
+      // Unread is live because Sede cannot rule anything out; items waiting are
+      // live because the clock is running. Checked and empty is the one state
+      // that does not belong on this screen: there is nothing to watch.
+      live: !connected || pending > 0,
       headline: !connected
         ? 'Not read yet'
         : pending > 0
@@ -241,6 +290,11 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
         id: 'cert-expiry',
         title: 'Your digital certificate',
         severity: left < 0 ? 'urgent' : left <= 60 ? 'urgent' : left <= 120 ? 'due' : 'watch',
+        dueInDays: left,
+        // Renewal is impossible until the 60-day window opens, so before that
+        // there is literally nothing to do about it. This card raises itself
+        // exactly when it becomes actionable.
+        live: withinHorizon(left),
         headline: left < 0 ? `Expired ${countdown(left)}` : `Expires ${countdown(left)}`,
         detail: left < 0
           ? 'Expired certificates cannot be renewed. You will need to request a new one and accredit your identity in person again.'
@@ -267,6 +321,10 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
         id: 'cert-expiry',
         title: 'Your digital certificate',
         severity: 'unknown',
+        dueInDays: null,
+        // No date at all. Live because the missing date is itself the problem:
+        // an expiry Sede cannot see is one nobody is tracking.
+        live: true,
         headline: 'Expiry unknown',
         detail: 'Sign in with your certificate and Sede will track the renewal window for you.',
         rule: 'FNMT personal certificates are valid for 2 years (4 years if issued before 2025) and '
@@ -288,6 +346,8 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
       id: 'quarterly-303-130',
       title: 'Quarterly VAT and income tax',
       severity: severityFromDays(left),
+      dueInDays: left,
+      live: withinHorizon(left),
       headline: `Due ${countdown(left)}`,
       detail: `Modelo 303 (VAT) and Modelo 130 (IRPF payment on account) for the closing quarter, `
             + `filed by ${fmt(due)}.`,
@@ -314,6 +374,8 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
       id: 'reta-base-window',
       title: 'Change your social security base',
       severity: severityFromDays(left),
+      dueInDays: left,
+      live: withinHorizon(left),
       headline: `Window closes ${countdown(left)}`,
       detail: `Ask by ${fmt(w.closes)} and the new base applies from ${w.effectiveLabel}. `
             + 'Getting it wrong is not free: the year is settled against your real income afterwards.',
@@ -340,6 +402,12 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
       id: 'renta-obligation',
       title: 'Annual income tax return',
       severity: done ? 'info' : open ? severityFromDays(closeLeft) : 'watch',
+      // While the campaign is open the deadline to file is what counts; before
+      // it opens, the opening date is. Once it has closed there is no next date
+      // to show, because AEAT fixes the following campaign by Orden each year
+      // and inventing one would be a simulation.
+      dueInDays: done ? null : open ? closeLeft : openLeft,
+      live: !done && withinHorizon(open ? closeLeft : openLeft),
       headline: done
         ? `${RENTA_2025.taxYear} campaign closed`
         : open ? `Closes ${countdown(closeLeft)}` : `Opens ${countdown(openLeft)}`,
@@ -371,6 +439,8 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
       id: 'verifactu',
       title: 'Invoicing software rules',
       severity: left <= 180 ? 'due' : 'info',
+      dueInDays: left,
+      live: withinHorizon(left),
       headline: `Applies from ${fmt(VERIFACTU_AUTONOMO_START)}`,
       detail: `${countdown(left).replace('in ', '')} away. If you were told July 2026, that date `
             + 'was moved — but your invoicing software still has to be compliant by the new one.',

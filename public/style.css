@@ -2654,6 +2654,17 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
 .alerts { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
 .alerts-loading { color: var(--muted); font-size: 14px; padding: 18px 0; }
 
+/* Both of these are prose in a card grid, so they span the full width rather
+   than sitting in a column pretending to be a card. */
+.alerts-none, .alerts-later { grid-column: 1 / -1; }
+.alerts-none {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 18px; font-size: 14px; color: var(--ink);
+}
+/* Deliberately quiet. It exists so a short screen does not read as a system
+   that only knows about two things, not to be a seventh card. */
+.alerts-later { font-size: 12.5px; color: var(--muted); line-height: 1.5; padding: 2px 2px 0; }
+
 .alert {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 18px 18px 15px; display: flex; flex-direction: column; gap: 8px;
