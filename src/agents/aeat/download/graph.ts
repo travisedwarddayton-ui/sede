@@ -492,6 +492,26 @@ async function persist_to_graph(s: S): Promise<U> {
   return {};
 }
 
+
+/**
+ * Compose the regime from what the censo extractor ACTUALLY returns.
+ *
+ * CensoSchema emits `regimenIrpf` and `regimenIva`. Both consumers here read
+ * `censo.regime`, which the schema has never had — so it was always undefined,
+ * and profile.fiscal.regime stayed "unknown" no matter how well AEAT was read.
+ * That is the whole reason the agent could not tell you your regime.
+ *
+ * Beckham is asserted only from a filed Modelo 151, never inferred: the
+ * election is a filing, not a heuristic.
+ */
+function composeRegime(censo: any, filings: any): string | undefined {
+  if (filings?.has151) return 'Beckham (Modelo 151)';
+  const irpf = typeof censo?.regimenIrpf === 'string' ? censo.regimenIrpf.trim() : '';
+  const iva  = typeof censo?.regimenIva  === 'string' ? censo.regimenIva.trim()  : '';
+  const parts = [irpf && `IRPF: ${irpf}`, iva && `IVA: ${iva}`].filter(Boolean);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Node 4a — schema-driven LLM extraction (local Qwen at 192.168.1.50:8200).
 // For each attempt with an extraction schema mapping, send the rendered
@@ -764,7 +784,7 @@ async function persist_to_profile(s: S): Promise<U> {
     fiscalAddress:      typeof censo.fiscalAddress === 'string' ? censo.fiscalAddress : undefined,
     iaeEpigrafes:       Array.isArray(censo.iaeEpigrafes) ? censo.iaeEpigrafes : undefined,
     altaDate:           typeof censo.altaDate === 'string' ? censo.altaDate : undefined,
-    regime:             typeof censo.regime === 'string' ? censo.regime : undefined,
+    regime:             composeRegime(censo, filings),
     deudasClean:        typeof deudas.clean === 'boolean' ? deudas.clean : undefined,
     totalDebtEur:       typeof deudas.totalDebtEur === 'string' ? deudas.totalDebtEur : undefined,
     hasAplazamiento:    typeof deudas.hasAplazamiento === 'boolean' ? deudas.hasAplazamiento : undefined,
@@ -844,7 +864,7 @@ function buildChartManifest(s: S): ChartSpec[] {
   const m: ChartSpec[] = [];
 
   // 1) Tax-residency / régimen status (proxy for the Beckham election)
-  const regime = String(censo.regime ?? '') || (filings as any).has151 ? 'Beckham (Modelo 151)' : 'General regime';
+  const regime = composeRegime(censo, filings as any) ?? 'Not stated by AEAT';
   m.push({
     type: 'kpi',
     title: 'Tax regime',
