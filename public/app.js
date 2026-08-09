@@ -1693,7 +1693,7 @@ function renderChatView() {
       <div class="chat-input-area">
         <div class="chat-input-row">
           <textarea class="chat-textarea" id="chat-input" rows="1"
-            placeholder="${esc(activeAgent.hint || 'Ask me anything…')}"></textarea>
+            placeholder="Ask anything…"></textarea>
           <button class="btn-send" id="btn-send" disabled>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="22" y1="2" x2="11" y2="13"></line>

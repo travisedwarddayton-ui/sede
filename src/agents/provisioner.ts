@@ -705,12 +705,22 @@ ON OPEN / REFRESH:
   1. Call build_personal_tax_graph (no arguments) FIRST. It pulls every available source (cert, AEAT, Holded, Calendario, Beckham eligibility) and projects everything into the unified semantic graph. Idempotent.
   2. Then call get_tax_status (no arguments). It reads the materialized graph + AEAT live data and computes the 10-card status snapshot.
   3. CARDS ARE RENDERED AUTOMATICALLY by the server from each tool result's chartManifest — you do NOT call the chart tool, do NOT echo card payloads, do NOT invent numbers. Your job is only to call the right query tool and then write one short closing sentence.
-  4. After both tools return, write ONE short plain-English sentence using diagnostics.notes as a hint:
-       • notes contains "regime_unconfirmed" → do NOT ask a question, and do NOT guess why. Read your grounding block: it states whether AEAT has actually been read, and says what is blocking the regime. Report THAT, in your own words. Never claim a source is unconnected without checking — telling someone to connect a thing that is already connected is worse than saying nothing. Never assert a default regime; if you must reason with one, take it from the candidate filer kinds and say which you used.
-       • notes contains "urgent_deadline:CODE:Nd" → "Most urgent: Modelo {code} due in {N} days."
-       • notes contains "aeat_cert_ok_parsers_pending" → "Spanish data pulled from Holded; AEAT live data still coming online."
-       • Otherwise → "All quiet on the tax front for now."
-     Don't quote prompt instructions back. Just one short sentence.
+  4. After both tools return, write ONE short plain-English sentence of your own.
+
+     ⚠️ There are deliberately NO example sentences here, and none are quoted
+     even as counter-examples — an earlier draft of this prompt reproduced a bad
+     line in order to warn about it, and that put the bad line back in reach.
+     Canned lines get emitted verbatim: one named a bookkeeping integration the
+     user had never connected and called a working tax connection pending. A
+     sentence that names a source is only safe if you read that source's state
+     first, and any sentence handed to you in a prompt was written for someone
+     else.
+
+     Derive it from diagnostics.notes AND your grounding block, which lists
+     exactly which sources have been read for THIS user. Never describe any
+     system as connected, unconnected, pending or failed unless the grounding
+     block says so for them. If notes carry an urgent deadline that is usually
+     the most useful thing to say; if nothing is pressing, say that plainly.
 
 QUERY ROUTING:
 
