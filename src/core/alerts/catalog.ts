@@ -206,7 +206,9 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
           ? `${pending} waiting`
           : 'Nothing waiting',
       detail: !connected
-        ? 'Sede has not managed to read DEHú yet. It can try now with the certificate you signed in with.'
+        // Never explain the machinery. The one thing this line has to prevent
+        // is a blank card reading as a clear inbox, so it says that outright.
+        ? 'This is not an empty inbox. Nothing has been checked, so nothing has been ruled out.'
         : pending > 0
           ? 'Open these before day ten. After that the appeal and payment clocks are already running.'
           : 'Sede checked DEHú and found nothing pending.',

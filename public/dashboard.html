@@ -1136,10 +1136,12 @@
                  + '.</p></div>';
           } else {
             // Not the same as "nothing waiting", and must never look like it.
-            body = '<div class="drill-empty"><p>Sede has not read DEHú yet.</p>'
-                 + '<p class="drill-empty-sub">It can go and look now using the certificate you signed '
-                 + 'in with — there is nothing for you to connect. The ten-day clock is running either '
-                 + 'way; this is just whether you can see it.</p>'
+            // Say that in the first line rather than explaining how Sede works:
+            // an empty screen is read as an empty inbox unless it says otherwise.
+            body = '<div class="drill-empty"><p>Not read yet</p>'
+                 + '<p class="drill-empty-sub">This is not an empty inbox. Nothing has been checked, '
+                 + 'so nothing has been ruled out. A notification counts as served ten calendar days '
+                 + 'after it arrives, opened or not.</p>'
                  + '<button class="btn" id="notif-fetch">Check now</button></div>';
           }
           host.innerHTML = ''
