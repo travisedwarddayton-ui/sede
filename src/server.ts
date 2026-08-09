@@ -1568,6 +1568,18 @@ app.get('/api/profile', requireAuthApi, async (req, res) => {
  * self-reported, and the agent is told which it is. That is a very different
  * claim from "we read it", and the grounding block keeps them apart.
  */
+/** Resolve residence status across every source that could speak. Idempotent. */
+app.get('/api/residence-status', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) { res.status(401).json({ error: 'no tenant' }); return; }
+    const { resolveResidenceStatus } = await import('./agents/extranjeria/status/graph.js');
+    res.json(await resolveResidenceStatus(user.tenantId));
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
 app.post('/api/permit', requireAuthApi, async (req, res) => {
   try {
     const user = (req.session as any).user as { tenantId?: string } | undefined;
