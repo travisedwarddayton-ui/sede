@@ -493,6 +493,19 @@ async function persist_to_graph(s: S): Promise<U> {
 }
 
 
+
+/**
+ * A value only counts as text if it survives entity-stripping. The censo regex
+ * parser returns "&nbsp;&nbsp;" for the fiscal address, which is truthy, string
+ * typed, and completely useless — so `typeof x === 'string'` was letting it
+ * through into the profile and the dashboard.
+ */
+function pickText(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = v.replace(/&nbsp;|&#160;|\u00a0/gi, ' ').replace(/\s+/g, ' ').trim();
+  return t.length ? t : undefined;
+}
+
 /**
  * Compose the regime from what the censo extractor ACTUALLY returns.
  *
@@ -781,7 +794,12 @@ async function persist_to_profile(s: S): Promise<U> {
     filingsCount:       filings,
     notificationsCount: notifs,
     datosFiscalesYears: dfYear ? [parseInt(dfYear, 10)].filter((y) => Number.isFinite(y) && y > 0) : [],
-    fiscalAddress:      typeof censo.fiscalAddress === 'string' ? censo.fiscalAddress : undefined,
+    // The LLM extractor returns `domicilioFiscal`; the legacy regex parser
+    // returns `fiscalAddress` and, on this page, returns the literal
+    // "&nbsp;&nbsp;" because it matches the wrong cell. Prefer the verified
+    // extraction and fall back only to a regex value that is actually text.
+    fiscalAddress:      pickText((censo as any).domicilioFiscal) ?? pickText(censo.fiscalAddress),
+    nationality:        pickText((censo as any).nacionalidad),
     iaeEpigrafes:       Array.isArray(censo.iaeEpigrafes) ? censo.iaeEpigrafes : undefined,
     altaDate:           typeof censo.altaDate === 'string' ? censo.altaDate : undefined,
     regime:             composeRegime(censo, filings),

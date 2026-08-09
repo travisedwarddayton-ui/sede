@@ -102,6 +102,8 @@ export interface UserProfileSources {
     datosFiscalesYears?: number[];
     // Identity + regime, from datos censales
     fiscalAddress?:      string;
+    /** From censo datos identificativos. Residency-relevant, not just fiscal. */
+    nationality?:        string;
     iaeEpigrafes?:       string[];
     altaDate?:           string;
     regime?:             string;        // IRPF general / Beckham / IRNR / IS
