@@ -1558,6 +1558,45 @@ app.get('/api/profile', requireAuthApi, async (req, res) => {
  * Sede cannot ground returns `grounded:false` and the UI says "not connected"
  * rather than showing a number nobody derived.
  */
+/**
+ * The user's residence permit, as they state it.
+ *
+ * Sede cannot read this yet: Mercurio does not carry TIE expiry or permit kind
+ * (portals.ts says so explicitly) and the Policia Nacional sede that does is
+ * not modelled. So the honest interim is the same pattern confirm_tax_regime
+ * uses — the person is authoritative, the value is stored LABELLED as
+ * self-reported, and the agent is told which it is. That is a very different
+ * claim from "we read it", and the grounding block keeps them apart.
+ */
+app.post('/api/permit', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) { res.status(401).json({ error: 'no tenant' }); return; }
+    const { kind, expires, conditions } = req.body ?? {};
+    if (!kind || typeof kind !== 'string') {
+      res.status(400).json({ error: 'kind is required' }); return;
+    }
+    if (expires && !/^\d{4}-\d{2}-\d{2}$/.test(String(expires))) {
+      res.status(400).json({ error: 'expires must be YYYY-MM-DD' }); return;
+    }
+    const { updateProfileSection, getProfile } = await import('./core/profile/profile.js');
+    const cur: any = (await getProfile(user.tenantId)) ?? {};
+    await updateProfileSection(user.tenantId, 'identity', {
+      ...(cur.identity ?? {}),
+      permit: {
+        kind:       String(kind).slice(0, 80),
+        expires:    expires ? String(expires) : undefined,
+        conditions: conditions ? String(conditions).slice(0, 400) : undefined,
+        source:     'self-reported',
+        statedAt:   new Date(),
+      },
+    });
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
 app.get('/api/alerts', requireAuthApi, async (req, res) => {
   try {
     const user = (req.session as any).user as { tenantId?: string } | undefined;

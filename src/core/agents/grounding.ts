@@ -66,6 +66,24 @@ export function buildGroundingBlock(profile: UserProfile | null): string {
     known.push(`Digital certificate: issued by ${id.certIdentity?.issuerCN ?? 'an unknown CA'}, valid until ${notAfter}`);
   }
 
+  // ── Residency ─────────────────────────────────────────────────────────
+  // The fact this adviser's whole job turns on. Stated by the person, because
+  // no portal Sede models carries it — so it is marked as such. Self-reported
+  // is authoritative for acting on, and NOT the same as verified.
+  const permit = id.permit;
+  if (permit?.kind) {
+    known.push(`Residence permit: ${permit.kind}`
+      + (permit.expires ? `, expires ${String(permit.expires).slice(0, 10)}` : ', expiry not stated')
+      + '. SELF-REPORTED by the user — treat as authoritative for what to do, '
+      + 'but never cite it as though Sede verified it, and do NOT ask them to confirm it again.');
+    if (permit.conditions) known.push(`Permit conditions, in their words: ${permit.conditions}`);
+  } else {
+    unknown.push('Residence permit and expiry — NOT KNOWN. Sede cannot read this: '
+      + 'Mercurio does not carry TIE expiry or permit kind, and the Policía Nacional sede that '
+      + 'does is not connected. Ask the user ONCE, early, and only if the answer bears on what '
+      + 'they asked — their permit gates almost everything else, so it is worth one question.');
+  }
+
   // ── Fiscal ────────────────────────────────────────────────────────────
   const regime = fi.regime && fi.regime !== 'unknown' ? String(fi.regime) : null;
   if (regime) {

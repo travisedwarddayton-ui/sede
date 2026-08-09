@@ -474,6 +474,9 @@
       { id: 'whatif',    icon: '⑂', title: 'Try a what-if',
         sub: 'Model a change to your tax structure before you commit to it.',
         say: 'I want to explore a what-if on my tax structure.' },
+      { id: 'permit',    icon: '⛨', title: 'Tell Sede my permit',
+        sub: 'Your residence permit and expiry. No portal Sede can read carries these, so it has to come from you — once.',
+        form: true },
       { id: 'notices',   icon: '✉', title: 'Check official notifications',
         sub: 'The ten-day clock on anything waiting in DEHú.',
         tab: 'notifications', needs: 'dehu' },
@@ -502,6 +505,51 @@
      * into. Loads the agent if needed, then puts the opening message in the
      * composer and sends it.
      */
+
+    /**
+     * Permit capture. Deliberately three fields and no more: kind, expiry, and
+     * anything about the conditions in their own words. It is stored as
+     * self-reported and the agent is told so — authoritative for deciding what
+     * to do, never presented as something Sede verified.
+     */
+    function renderPermitForm() {
+      head.hidden = true;
+      host.className = 'drill';
+      host.innerHTML = ''
+        + '<div class="drill-head">'
+        +   '<button class="drill-back" id="drill-back" type="button">‹ Tasks</button>'
+        +   '<h1>Your residence permit</h1>'
+        +   '<p>Sede cannot read this anywhere: the extranjería portal does not carry permit '
+        +      'type or TIE expiry. Tell it once and it will work from it.</p>'
+        + '</div>'
+        + '<form class="permitform" id="permitform">'
+        +   '<label><span>Permit type</span>'
+        +     '<input class="form-input" name="kind" required placeholder="e.g. Digital nomad (teletrabajo), Arraigo, EU family member" /></label>'
+        +   '<label><span>Expires</span>'
+        +     '<input class="form-input" name="expires" type="date" /></label>'
+        +   '<label><span>Conditions worth remembering</span>'
+        +     '<textarea class="form-input" name="conditions" rows="3" '
+        +       'placeholder="e.g. minimum income, employer restrictions, days you may spend outside Spain"></textarea></label>'
+        +   '<button class="btn" type="submit">Save</button>'
+        + '</form>';
+      document.getElementById('permitform').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var f = ev.target, btn = f.querySelector('button');
+        btn.disabled = true; btn.textContent = 'Saving…';
+        fetch('/api/permit', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: f.kind.value, expires: f.expires.value, conditions: f.conditions.value }),
+        }).then(function (r) { return r.json(); })
+          .then(function (d) {
+            btn.disabled = false; btn.textContent = 'Save';
+            if (d.ok) renderAgents();
+            else { var w = document.createElement('div'); w.className = 'fetch-note';
+                   w.textContent = 'Could not save: ' + (d.error || 'unknown'); host.prepend(w); }
+          });
+      });
+    }
+
     function startTask(task) {
       var compose = function () {
         var box = document.getElementById('chat-input');
@@ -593,7 +641,8 @@
 
     // One delegated listener covers cards rendered now and after a re-render.
     board.addEventListener('click', function (e) {
-      if (e.target.closest('#drill-back')) { renderAlerts(); return; }
+      var back = e.target.closest('#drill-back');
+      if (back) { (back.textContent.indexOf('Tasks') > -1 ? renderAgents : renderAlerts)(); return; }
       var nf = e.target.closest('#notif-fetch');
       if (nf) { runFetch(nf); return; }
       var act = e.target.closest('[data-act]');
@@ -612,6 +661,7 @@
       if (pick) {
         var task = TASKS.filter(function (t) { return t.id === pick.getAttribute('data-task'); })[0];
         if (!task) return;
+        if (task.form) { renderPermitForm(); return; }
         if (task.tab) {
           var tb = document.querySelector('.tab[data-tab="' + task.tab + '"]');
           if (tb) tb.click(); else renderNotifications();
