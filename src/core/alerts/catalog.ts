@@ -1,9 +1,15 @@
 /**
- * Autónomo alert catalog — the six things that actually bite.
+ * Alert catalog — what is about to bite THIS person.
  *
- * Selection criterion was not "list Spanish tax obligations". It was: legal
- * stakes × how often people get caught out × whether Sede can compute YOUR
- * position rather than recite a rule at you. A card that cannot be grounded in
+ * Two kinds of card. Standing ones are written here: the DEHú clock, the
+ * certificate, the RETA base window, VeriFactu. Filing ones are generated from
+ * src/agents/aeat/calendario/catalog.ts against the tenant's own filer kinds,
+ * because which modelos are yours depends on who you are, and a screen that
+ * hardcodes six of them is right for one persona and wrong for the rest.
+ *
+ * Selection criterion for the standing four was not "list Spanish tax
+ * obligations". It was: legal stakes × how often people get caught out ×
+ * whether Sede can compute YOUR position rather than recite a rule at you. A card that cannot be grounded in
  * this tenant's real data says so (`grounded:false`) instead of showing a
  * plausible number — see [[feedback_no_simulations]]. Every date below is
  * either statutory or derived from `now`; none is hardcoded from a prior
@@ -12,12 +18,14 @@
  * Researched 2026-08-09. Sources are on each entry and rendered in the UI, so
  * a reader can check the claim rather than trust it.
  *
- * Deliberately left out: Modelo 720 / 721 (foreign assets and crypto over
- * €50,000, filed 1 Jan – 31 Mar). It is a real obligation and the runner-up
- * here, but it applies to a minority of autónomos and Sede cannot yet tell who
- * from the data it holds, so it would be a rule recited at everyone. It belongs
- * on this page the day the ForeignAsset projector has something to say.
+ * Modelo 720 is no longer a special case: it is in the calendario catalog
+ * behind `has-foreign-assets`, so it reaches exactly the people that kind is
+ * inferred for and nobody else. The same principle now governs 111, 115 and
+ * 349 — each keyed to the condition that creates the obligation rather than to
+ * being an autónomo. See docs/INFORMATION_NEEDS.md for what is still open.
  */
+
+import { CALENDAR_CATALOG, computeDueDates, type FilerKind } from '../../agents/aeat/calendario/catalog.js';
 
 export type AlertSeverity = 'urgent' | 'due' | 'watch' | 'info' | 'unknown';
 
@@ -34,7 +42,13 @@ export interface AlertCard {
   detail:    string;
   /** The rule itself, so the card is checkable rather than authoritative. */
   rule:      string;
-  source:    AlertSource;
+  /**
+   * Optional because a card generated from the calendario catalog has no URL
+   * to cite — the catalog carries a kbAnchor into the Spanish corpus, not a
+   * link. Inventing one to satisfy a required field would be a fabrication on
+   * the one screen that must not have any.
+   */
+  source?:   AlertSource;
   /** False when Sede lacks the data to compute this tenant's position. */
   grounded:  boolean;
   /**
@@ -149,13 +163,13 @@ function withinHorizon(days: number | null): boolean {
  * Filing windows open on the 1st. Q1–Q3 close on the 20th of April, July and
  * October — but the FOURTH quarter closes on 30 January, not the 20th.
  *
- * ⚠️ That asymmetry is the whole reason this function exists rather than
- * reading the recurrence out of src/agents/aeat/calendario/catalog.ts. That
- * catalog models 303 and 130 as `dueMonths:[4,7,10,1], dueDayOfMonth:20`,
- * which is wrong for January by ten days, and its `Recurrence` type has a
- * single dueDayOfMonth so it cannot currently express the exception. Fixing it
- * there means changing a type the calendario graph reads, so it is written up
- * rather than changed as a side effect of this card.
+ * That asymmetry used to be the reason this function existed rather than
+ * reading the recurrence out of src/agents/aeat/calendario/catalog.ts, whose
+ * `Recurrence` carried a single dueDayOfMonth and was therefore wrong for
+ * January by ten days. The type now takes a `dueDayByMonth` override and 303
+ * and 130 carry `{ 1: 30 }`, so the catalog is correct and the generated cards
+ * read from it. This function survives as the boundary-tested reference the
+ * date tests assert against.
  */
 export function nextQuarterlyDeadline(now: Date): Date {
   const y = now.getUTCFullYear();
@@ -221,6 +235,144 @@ export interface AlertInputs {
   certNotAfter?: Date | null;
   /** Unread DEHú items, when a live pull has actually happened. */
   dehu?: { connected: boolean; pending?: number; oldestDeposited?: Date | null };
+  /**
+   * This tenant's filer kinds, which decide WHICH modelos are theirs. Empty
+   * means Sede has not worked out what they file, and no filing card is shown
+   * at all — a guessed obligation is worse than a missing one.
+   */
+  filerKinds?: FilerKind[];
+  /**
+   * True when the kinds above are inferred candidates rather than established
+   * fact. Cards are still shown, because a likely deadline is worth raising,
+   * but they carry grounded:false so the UI says the position is unconfirmed.
+   */
+  filerKindsAreCandidates?: boolean;
+}
+
+/**
+ * Researched copy for modelos we have gone and checked, merged onto the card
+ * generated from the calendario catalog.
+ *
+ * The catalog is the source of truth for WHICH modelos apply and WHEN. It is
+ * written for a filer preparing a form, in Spanish, at length. An alert card
+ * has one sentence. Where that sentence has been researched and sourced, it
+ * belongs here; where it has not, the card falls back to the catalog's own
+ * description and says nothing it cannot support.
+ */
+const MODELO_COPY: Record<string, { detail?: string; rule?: string; source?: AlertSource }> = {
+  '303': {
+    rule: 'Windows open on the 1st and close on the 20th of April, July and October. The fourth '
+        + 'quarter is the exception: it closes on 30 January. Direct debit closes five days '
+        + 'earlier than the filing deadline. Filing late of your own accord costs a 1% surcharge '
+        + 'plus 1% for each further month, up to 12 months; if the Agencia asks first, the '
+        + 'penalty is 50–150% instead.',
+    source: {
+      label: 'Cuéntica — calendario fiscal 2026 para autónomos',
+      url: 'https://cuentica.com/asesoria/calendario-fiscal-2026-autonomos-empresas/',
+    },
+  },
+  '100': {
+    rule: 'Every autónomo must file, whatever they earned — including a year with no income or a '
+        + 'loss. The €22,000 and €15,876 thresholds people quote apply to employment income and '
+        + 'do not protect anyone who was registered as autónomo at any point in the year '
+        + '(Real Decreto-ley 13/2022).',
+    source: {
+      label: 'Infoautónomos — declaración de la renta de los autónomos',
+      url: 'https://www.infoautonomos.com/fiscalidad/declaracion-renta-autonomos/',
+    },
+  },
+  '130': {
+    rule: 'Pago fraccionado of 20% of the quarter\'s profit, for autónomos in estimación directa. '
+        + 'An autónomo whose professional income is at least 70% subject to retención does not '
+        + 'file it at all — Sede does not yet test that threshold, so check it applies to you.',
+  },
+};
+
+/**
+ * The next real date for a recurrence, and whether we are before its window
+ * opens. Scans last year through next year so a January close belonging to the
+ * previous tax year is not missed in December, and so the first date of next
+ * year is found in the days after the last one of this year has passed.
+ */
+function nextOccurrence(rec: any, now: Date): { due: Date; opens: Date | null } | null {
+  const y = now.getUTCFullYear();
+  const dates = [y - 1, y, y + 1]
+    .flatMap((yr) => computeDueDates(rec, yr))
+    .map((s) => new Date(`${s}T00:00:00Z`))
+    .sort((a, b) => a.getTime() - b.getTime());
+  const due = dates.find((dt) => daysUntil(now, dt) >= 0);
+  if (!due) return null;
+  const opens = rec.windowStartMonth
+    ? d(due.getUTCFullYear(), rec.windowStartMonth, rec.windowStartDay ?? 1)
+    : null;
+  return { due, opens };
+}
+
+/** First sentence of the catalog's Spanish description, for the card face. */
+function firstSentence(text: string): string {
+  const m = text.match(/^[^.]+\./);
+  return (m ? m[0] : text).trim();
+}
+
+/**
+ * One card per modelo that applies to THIS tenant.
+ *
+ * 303 and 130 are merged: they share every deadline, are filed together, and
+ * keeping the combined id preserves the drill-in the UI already routes. Every
+ * other applicable modelo gets its own card, which is the whole point — the
+ * screen is generated from the tenant's position rather than from a list
+ * somebody wrote once.
+ */
+export function modeloCards(now: Date, kinds: FilerKind[], established: boolean): AlertCard[] {
+  // No kinds means Sede has not worked out what this person files. A guessed
+  // obligation is worse than a missing one, so nothing is emitted.
+  if (!kinds.length) return [];
+
+  const applicable = CALENDAR_CATALOG.filter((e) => e.appliesWhen.some((k) => kinds.includes(k)));
+  const has303 = applicable.some((e) => e.code === '303');
+  const has130 = applicable.some((e) => e.code === '130');
+  const merged = has303 && has130;
+
+  const out: AlertCard[] = [];
+  for (const entry of applicable) {
+    if (merged && entry.code === '130') continue;     // folded into the 303 card
+
+    const occ = nextOccurrence(entry.recurrence, now);
+    if (!occ) continue;
+    const notYetOpen = occ.opens ? daysUntil(now, occ.opens) > 0 : false;
+    const left = notYetOpen ? daysUntil(now, occ.opens!) : daysUntil(now, occ.due);
+    const copy = MODELO_COPY[entry.code] ?? {};
+
+    const title = merged && entry.code === '303'
+      ? 'Quarterly VAT and income tax'
+      : entry.title.replace(/^Modelo\s+\d+\s+—\s+/, `Modelo ${entry.code} — `);
+
+    out.push({
+      id: merged && entry.code === '303' ? 'quarterly-303-130' : `modelo-${entry.code}`,
+      title,
+      severity: severityFromDays(left),
+      dueInDays: left,
+      live: withinHorizon(left),
+      headline: notYetOpen ? `Opens ${countdown(left)}` : `Due ${countdown(left)}`,
+      detail: copy.detail
+        ?? (merged && entry.code === '303'
+          ? `Modelo 303 (VAT) and Modelo 130 (IRPF payment on account) for the closing quarter, filed by ${fmt(occ.due)}.`
+          : `${firstSentence(entry.description)} Filed by ${fmt(occ.due)}.`),
+      rule: copy.rule ?? `${firstSentence(entry.description)} ${entry.penaltyNote}`,
+      ...(copy.source ? { source: copy.source } : {}),
+      // A candidate filer kind is not an established one, and a card built on
+      // one must say the position is unconfirmed rather than assert it.
+      grounded: established,
+      action: {
+        kind: 'task',
+        label: 'Start this filing',
+        say: `Help me prepare ${merged && entry.code === '303' ? 'my Modelo 303 and Modelo 130' : entry.title} `
+           + `for the current period. AEAT wants: ${entry.requirements.join('; ')}. `
+           + 'Start with what you already know and tell me what is missing.',
+      },
+    });
+  }
+  return out;
 }
 
 export function buildAlerts(input: AlertInputs): AlertCard[] {
@@ -338,33 +490,14 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
     }
   }
 
-  // ── 3. Quarterly self-assessments ──────────────────────────────────────
-  {
-    const due = nextQuarterlyDeadline(now);
-    const left = daysUntil(now, due);
-    cards.push({
-      id: 'quarterly-303-130',
-      title: 'Quarterly VAT and income tax',
-      severity: severityFromDays(left),
-      dueInDays: left,
-      live: withinHorizon(left),
-      headline: `Due ${countdown(left)}`,
-      detail: `Modelo 303 (VAT) and Modelo 130 (IRPF payment on account) for the closing quarter, `
-            + `filed by ${fmt(due)}.`,
-      rule: 'Windows open on the 1st and close on the 20th of April, July and October. The fourth '
-          + 'quarter is the exception: it closes on 30 January. Direct debit closes five days '
-          + 'earlier than the filing deadline. Filing late of your own accord costs a 1% surcharge '
-          + 'plus 1% for each further month, up to 12 months; if the Agencia asks first, the '
-          + 'penalty is 50–150% instead.',
-      source: {
-        label: 'Cuéntica — calendario fiscal 2026 para autónomos',
-        url: 'https://cuentica.com/asesoria/calendario-fiscal-2026-autonomos-empresas/',
-      },
-      grounded: true,
-      action: { kind: 'task', label: 'Start this filing',
-                say: 'Help me prepare my Modelo 303 and Modelo 130 for the current quarter. Start with what you already know and tell me what is missing.' },
-    });
-  }
+  // ── 3. Every filing that is actually THIS tenant's ─────────────────────
+  // Generated from the calendario catalog rather than hardcoded. Sede already
+  // decides which of the 14 modelos apply to a person from their filer kinds;
+  // the screen used to ignore that and show two, so anyone with employees,
+  // rentals, intracommunity sales, foreign assets or a sociedad was told
+  // nothing about 111, 115, 349, 720 or 200. Reading the catalog is what makes
+  // this screen right for a thousand people rather than for one.
+  cards.push(...modeloCards(now, input.filerKinds ?? [], !input.filerKindsAreCandidates));
 
   // ── 4. RETA contribution base ──────────────────────────────────────────
   {
@@ -392,42 +525,7 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
     });
   }
 
-  // ── 5. Renta — the threshold that does not protect you ─────────────────
-  {
-    const openLeft  = daysUntil(now, RENTA_2025.opens);
-    const closeLeft = daysUntil(now, RENTA_2025.closes);
-    const open = openLeft <= 0 && closeLeft >= 0;
-    const done = closeLeft < 0;
-    cards.push({
-      id: 'renta-obligation',
-      title: 'Annual income tax return',
-      severity: done ? 'info' : open ? severityFromDays(closeLeft) : 'watch',
-      // While the campaign is open the deadline to file is what counts; before
-      // it opens, the opening date is. Once it has closed there is no next date
-      // to show, because AEAT fixes the following campaign by Orden each year
-      // and inventing one would be a simulation.
-      dueInDays: done ? null : open ? closeLeft : openLeft,
-      live: !done && withinHorizon(open ? closeLeft : openLeft),
-      headline: done
-        ? `${RENTA_2025.taxYear} campaign closed`
-        : open ? `Closes ${countdown(closeLeft)}` : `Opens ${countdown(openLeft)}`,
-      detail: done
-        ? `The ${RENTA_2025.taxYear} campaign ran ${fmt(RENTA_2025.opens)} to ${fmt(RENTA_2025.closes)}. `
-          + 'The next one runs April to June; AEAT fixes the exact days each year.'
-        : `The ${RENTA_2025.taxYear} campaign runs ${fmt(RENTA_2025.opens)} to ${fmt(RENTA_2025.closes)}.`,
-      rule: 'Every autónomo must file, whatever they earned — including a year with no income or a '
-          + 'loss. The €22,000 and €15,876 thresholds people quote apply to employment income and '
-          + 'do not protect anyone who was registered as autónomo at any point in the year '
-          + '(Real Decreto-ley 13/2022).',
-      source: {
-        label: 'Infoautónomos — declaración de la renta de los autónomos',
-        url: 'https://www.infoautonomos.com/fiscalidad/declaracion-renta-autonomos/',
-      },
-      grounded: true,
-      action: { kind: 'task', label: done ? 'Get ready for the next one' : 'Start my return',
-                say: 'Walk me through my Renta: what you already hold, what is still missing, and what I need to gather.' },
-    });
-  }
+
 
   // ── 6. VeriFactu — the deadline that moved ─────────────────────────────
   // On this page because the common belief is wrong in the expensive

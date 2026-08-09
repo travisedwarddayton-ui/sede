@@ -20,12 +20,32 @@
  */
 
 export type Recurrence =
-  | { type: 'quarterly';   dueMonths: number[]; dueDayOfMonth: number }  // months are 1..12, day-of-month
+  /**
+   * `dueDayByMonth` overrides `dueDayOfMonth` for named months. It exists for
+   * one real asymmetry: Q4 of 303 and 130 closes on 30 January, ten days after
+   * every other quarterly close, while 111 and 115 really do close on the 20th
+   * of January. A single dueDayOfMonth could not express that, so anything
+   * driven off this catalog was wrong by ten days for the two modelos almost
+   * every autónomo files.
+   */
+  | { type: 'quarterly';   dueMonths: number[]; dueDayOfMonth: number; dueDayByMonth?: Record<number, number> }  // months are 1..12, day-of-month
   | { type: 'monthly';     dueDayOfMonth: number }
   | { type: 'annual';      dueMonth: number; dueDayOfMonth: number; windowStartMonth?: number; windowStartDay?: number }
   | { type: 'annual-range';windowStartMonth: number; windowStartDay: number; dueMonth: number; dueDayOfMonth: number };
 
-export type FilerKind = 'autonomo' | 'employee' | 'beckham' | 'sociedad' | 'has-rentals' | 'has-foreign-assets' | 'has-eu-intracom';
+/**
+ * `withholds-irpf` and `pays-business-rent` are CONDITIONS, not identities.
+ * They exist because 111/190 and 115/180 are not obligations of being an
+ * autónomo: you file 111 only if you actually withhold IRPF on what you pay,
+ * and 115 only if you pay rent on business premises. Keying them to
+ * 'autonomo' told every solo trader with no employees and no office that they
+ * had four filings they do not have, which is worse than saying nothing.
+ *
+ * Nothing infers these two yet, so those modelos currently surface for nobody.
+ * That is the fail-closed direction and it is recorded as an open gap in
+ * docs/INFORMATION_NEEDS.md rather than papered over.
+ */
+export type FilerKind = 'autonomo' | 'employee' | 'beckham' | 'sociedad' | 'has-rentals' | 'has-foreign-assets' | 'has-eu-intracom' | 'withholds-irpf' | 'pays-business-rent';
 
 export interface CatalogEntry {
   code:        string;        // e.g. "303", "130", "100", "151"
@@ -50,7 +70,7 @@ export const CALENDAR_CATALOG: CatalogEntry[] = [
       'Libros registro de facturas emitidas y recibidas',
       'Certificado digital o Cl@ve PIN para presentar telemáticamente',
     ],
-    recurrence:  { type: 'quarterly', dueMonths: [4, 7, 10, 1], dueDayOfMonth: 20 },
+    recurrence:  { type: 'quarterly', dueMonths: [4, 7, 10, 1], dueDayOfMonth: 20, dueDayByMonth: { 1: 30 } },
     appliesWhen: ['autonomo', 'sociedad', 'has-rentals'],
     penaltyNote: 'Recargo del 1% más 1% adicional por cada mes de retraso (hasta 12 meses) si presentas voluntariamente sin requerimiento. Con requerimiento, sanción del 50-150%.',
     kbAnchor:    'Modelo 303',
@@ -65,7 +85,7 @@ export const CALENDAR_CATALOG: CatalogEntry[] = [
       'Retenciones soportadas en facturas emitidas',
       'Pagos fraccionados anteriores del año en curso',
     ],
-    recurrence:  { type: 'quarterly', dueMonths: [4, 7, 10, 1], dueDayOfMonth: 20 },
+    recurrence:  { type: 'quarterly', dueMonths: [4, 7, 10, 1], dueDayOfMonth: 20, dueDayByMonth: { 1: 30 } },
     appliesWhen: ['autonomo'],
     penaltyNote: 'Mismo régimen de recargos que Modelo 303. Beckham filers que pagan 130 por error: se considera renuncia tácita al régimen especial.',
     kbAnchor:    'Modelo 130',
@@ -79,7 +99,7 @@ export const CALENDAR_CATALOG: CatalogEntry[] = [
       'Importe total retenido',
     ],
     recurrence:  { type: 'quarterly', dueMonths: [4, 7, 10, 1], dueDayOfMonth: 20 },
-    appliesWhen: ['autonomo', 'sociedad'],
+    appliesWhen: ['withholds-irpf'],
     penaltyNote: 'Las retenciones son dinero de terceros — sanción agravada por no ingresarlas (75-150%).',
     kbAnchor:    'Modelo 111',
   },
@@ -92,7 +112,7 @@ export const CALENDAR_CATALOG: CatalogEntry[] = [
       'Retención del 19% practicada (o 24% si arrendador no residente)',
     ],
     recurrence:  { type: 'quarterly', dueMonths: [4, 7, 10, 1], dueDayOfMonth: 20 },
-    appliesWhen: ['autonomo', 'sociedad'],
+    appliesWhen: ['pays-business-rent'],
     penaltyNote: 'Igual que Modelo 111 — dinero retenido a terceros, sanción agravada.',
     kbAnchor:    'Modelo 115',
   },
@@ -105,7 +125,7 @@ export const CALENDAR_CATALOG: CatalogEntry[] = [
       'Importes totales por contraparte y trimestre',
     ],
     recurrence:  { type: 'quarterly', dueMonths: [4, 7, 10, 1], dueDayOfMonth: 20 },
-    appliesWhen: ['has-eu-intracom', 'autonomo', 'sociedad'],
+    appliesWhen: ['has-eu-intracom'],
     penaltyNote: 'Sanción fija de 20€ por cada dato omitido o erróneo, mínimo 300€.',
     kbAnchor:    'Modelo 349',
   },
@@ -135,7 +155,7 @@ export const CALENDAR_CATALOG: CatalogEntry[] = [
       'Clave de percepción aplicable',
     ],
     recurrence:  { type: 'annual', dueMonth: 1, dueDayOfMonth: 31 },
-    appliesWhen: ['autonomo', 'sociedad'],
+    appliesWhen: ['withholds-irpf'],
     penaltyNote: 'Sanciones similares al Modelo 390 — 20€ por dato erróneo, mínimo 300€.',
     kbAnchor:    'Modelo 190',
   },
@@ -149,7 +169,7 @@ export const CALENDAR_CATALOG: CatalogEntry[] = [
       'Importe anual del alquiler y retención total',
     ],
     recurrence:  { type: 'annual', dueMonth: 1, dueDayOfMonth: 31 },
-    appliesWhen: ['autonomo', 'sociedad'],
+    appliesWhen: ['pays-business-rent'],
     penaltyNote: 'Similar al 190 — sanciones por dato erróneo u omisión.',
     kbAnchor:    'Modelo 180',
   },
@@ -251,7 +271,7 @@ export function computeDueDates(rec: Recurrence, year: number): string[] {
     return rec.dueMonths.map((m) => {
       // Q4 (January due-month) → the *following* year's January
       const yr = m === 1 && rec.dueMonths.includes(10) ? year + 1 : year;
-      return iso(yr, m, rec.dueDayOfMonth);
+      return iso(yr, m, rec.dueDayByMonth?.[m] ?? rec.dueDayOfMonth);
     });
   }
   if (rec.type === 'monthly') {

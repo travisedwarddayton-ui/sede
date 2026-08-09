@@ -1747,6 +1747,17 @@ app.get('/api/alerts', requireAuthApi, async (req, res) => {
     }
 
     const dehuSrc = profile?.sources?.dehu;
+
+    // Which modelos are this person's is decided from their filer kinds, so the
+    // alerts screen is generated from their position rather than from a fixed
+    // list. Established kinds win; candidates are used when nothing is
+    // established, and mark every card they produce as unconfirmed. Neither
+    // present means no filing card at all — a guessed obligation is worse than
+    // a missing one.
+    const established = Array.isArray(profile?.fiscal?.filerKinds) ? profile.fiscal.filerKinds : [];
+    const candidates  = Array.isArray(profile?.fiscal?.candidateFilerKinds) ? profile.fiscal.candidateFilerKinds : [];
+    const filerKinds  = established.length ? established : candidates;
+
     res.json({
       generatedAt: new Date().toISOString(),
       alerts: buildAlerts({
@@ -1756,6 +1767,8 @@ app.get('/api/alerts', requireAuthApi, async (req, res) => {
           connected: !!dehuSrc?.connected,
           pending:   dehuSrc?.unreadCount ?? 0,
         },
+        filerKinds,
+        filerKindsAreCandidates: !established.length && candidates.length > 0,
       }),
     });
   } catch (err: any) {

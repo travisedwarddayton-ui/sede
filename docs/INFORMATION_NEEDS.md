@@ -1,0 +1,162 @@
+# What an autónomo needs to know, and whether Sede says it
+
+Working document for the coverage loop. The question it answers is not "what tax
+facts exist" but "what does a person running a business alone in Spain need to be
+told, unprompted, to avoid losing money or standing".
+
+Rule for this document: a need is only listed if it is **grounded in a source**,
+and a coverage claim is only made after reading the code that would produce it.
+Anything unverified is marked so rather than omitted. Researched 2026-08-09.
+
+## Method
+
+1. Enumerate needs by asking what costs money when nobody tells you: a deadline
+   passing, a clock running, a payment mis-sized, an election missed.
+2. For each, find where Sede would have to say it, and read that code.
+3. Mark COVERED only when a real code path produces it for the persona it
+   applies to. "The data exists in the profile" is not coverage.
+4. Close the largest structural gap, verify, repeat.
+
+Scale constraint: Sede must serve ~1k personas. A need is only satisfied when it
+is satisfied **for the personas it applies to**, decided from that tenant's own
+derived facts. A card that is right for one autónomo and absent for an autónomo
+with employees is not coverage, it is an artifact.
+
+## A. Filing deadlines
+
+Sede models 14 modelos in `src/agents/aeat/calendario/catalog.ts`, each with a
+recurrence and an `appliesWhen` predicate over filer kinds:
+
+| Modelo | What | Applies when |
+|---|---|---|
+| 303 | IVA trimestral | autonomo, sociedad, has-rentals |
+| 130 | IRPF pago fraccionado | autonomo |
+| 111 | Retenciones IRPF (professionals, employees) | autonomo, sociedad |
+| 115 | Retenciones alquileres | autonomo, sociedad |
+| 349 | Operaciones intracomunitarias | has-eu-intracom, autonomo, sociedad |
+| 390 | Resumen anual IVA | autonomo, sociedad |
+| 190 / 180 | Resúmenes anuales de retenciones | autonomo, sociedad |
+| 347 | Operaciones con terceros > 3.005,06 € | autonomo, sociedad |
+| 720 | Bienes en el extranjero | has-foreign-assets, beckham |
+| 100 | Renta | autonomo, employee, has-rentals |
+| 151 / 149 | Beckham | beckham |
+| 200 | Impuesto sobre Sociedades | sociedad |
+
+**Gap found (structural).** The alerts screen did not read this catalog. It
+hardcoded six cards, of which only 303/130 and 100 were filings. A tenant with
+employees, rentals, intracommunity sales, foreign assets or a sociedad was told
+nothing about 111, 115, 349, 720 or 200 — even though Sede had already decided
+those applied to them. The machine existed; the screen was an artifact.
+
+**Date correctness.** Q4 of 303 and 130 closes **30 January**, not the 20th that
+the other quarterly modelos use. 111 and 115 do close on 20 January. The
+calendario catalog could not express that: `Recurrence` carried a single
+`dueDayOfMonth`, so driving alerts off it would have been wrong by ten days for
+the two modelos almost every autónomo files.
+
+Sources: [Infoautónomos calendario fiscal](https://www.infoautonomos.com/fiscalidad/calendario-fiscal-autonomo-pyme/),
+[INEAF calendario 2026](https://www.ineaf.es/tribuna/calendario-fiscal-para-autonomos-y-pymes/),
+[eActivo obligaciones enero 2026](https://www.eactivo.es/obligaciones-fiscales-de-enero-de-2026-para-autonomos-y-pymes/).
+
+## B. The cuota, and whether it is the right size
+
+Since the real-income system consolidated, the cuota is not a fixed number and
+getting it wrong is settled against you later.
+
+- 15 tramos in 2026 (3 reduced + 12 general), minimum 200 €/month at ≤ 670 €
+  net monthly, rate 31,50 % applied to the chosen base.
+- Six base changes a year, windows closing end of Feb, Apr, Jun, Aug, Oct, Dec.
+- Year-end **regularización**: Seguridad Social compares what you paid against
+  the rendimientos in your Renta and settles the difference either way.
+- **Tarifa plana** 80 €/month in year one; the second year is conditional on
+  rendimientos netos staying below the SMI, which has to be watched, not assumed.
+- Regional **cuota cero** bonificaciones exist in several CCAA.
+
+Coverage: the base-change window is a card. The cuota amount, the tramo, the
+regularización exposure and the tarifa plana clock are **NOT COVERED** — and
+cannot be until there is a TGSS read (`refresh.ts` still pushes "segsocial:
+enabled but driver not yet built").
+
+Sources: [Wolters Kluwer cuotas 2026](https://www.wolterskluwer.com/es-es/expert-insights/cuotas-autonomos-2026),
+[TeamSystem cuota 2026](https://teamsystem.es/magazine/cuota-autonomos-2026/),
+[Gestoría 24/7 tarifa plana 2026](https://gestoria247.com/blog/tarifa-plana-autonomos-2026).
+
+## C. Clocks already running against you
+
+- DEHú notifications, served after 10 calendar days whether opened or not —
+  COVERED, though the read itself is currently failing.
+- Certificate expiry, renewable only in the 60 days before — COVERED.
+- Open expedientes and requerimientos — profile holds `expedientesOpen`,
+  no card. **NOT COVERED.**
+- AEAT debts and aplazamientos — profile holds `deudasClean` and
+  `hasAplazamiento`, no card. **NOT COVERED.**
+
+## D. Elections and thresholds that are easy to miss
+
+- **Modelo 130 exemption**: an autónomo whose professional income is ≥ 70 %
+  subject to retención does not file 130 at all. Sede applies 130 to every
+  `autonomo` with no test of that threshold, so it can tell a person to file
+  something they are exempt from. **WRONG FOR SOME PERSONAS.**
+- **Retención rate on issued invoices**: 15 %, or 7 % for new autónomos (first
+  three years) and certain arts activities. **NOT COVERED.**
+- **Pluriactividad refund**: contributing in both RETA and the general regime
+  above the 2026 ceiling of 17.339,57 € gives a right to a refund of 50 % of the
+  excess. Real money, claimable, and nobody is told. **NOT COVERED.**
+- Beckham eligibility — COVERED by its own graph.
+
+Sources: [Infoautónomos modelo 130](https://www.infoautonomos.com/fiscalidad/modelo-130-irpf-autonomos/),
+[Infoautónomos retenciones IRPF](https://www.infoautonomos.com/fiscalidad/retenciones-irpf-profesionales-autonomos/),
+[Infoautónomos pluriactividad](https://www.infoautonomos.com/seguridad-social/pluriactividad-autonomos/).
+
+## E. Life events with their own deadlines
+
+- Baja médica / IT: 15 days to notify the mutua from the start of the IT.
+- Cese de actividad: 70 % of the base reguladora, averaged over the last 12
+  months of contributions.
+
+Both **NOT COVERED**, and both need the TGSS read plus a mutua relationship Sede
+does not model.
+
+Sources: [Seguridad Social guía de trabajo autónomo](https://portal.seg-social.gob.es/wps/portal/importass/importass/Colectivos/Trabajo+Autonomo/guia),
+[MutuaFácil cese y baja médica](https://mutuafacil.es/cese-de-actividad-autonomos/cese-actividad-autonomo-baja-medica/).
+
+## F. Invoicing and records
+
+- VeriFactu from 1 July 2027 for IRPF filers — COVERED.
+- Invoice content requirements and the retención to apply — **NOT COVERED.**
+
+## Ledger
+
+## Found by wiring the catalog to the screen
+
+Generating cards from `appliesWhen` exposed a defect that was invisible while
+the screen ignored the catalog: **111, 115, 190, 180 and 349 were keyed to
+`autonomo`**. Every solo trader with no employees, no business premises and no
+EU customers would have been handed five filings that are not theirs. A false
+obligation is worse than a missing one — it is the same failure as telling
+someone their inbox is empty when nobody looked, pointed the other way.
+
+Those five are now keyed to the condition that creates the obligation:
+`withholds-irpf` for 111/190, `pays-business-rent` for 115/180, and
+`has-eu-intracom` alone for 349. Nothing infers the first two yet, so they
+surface for nobody — fail-closed, and gap 9 below.
+
+## Ledger
+
+| # | Gap | Status |
+|---|---|---|
+| 1 | Alerts hardcoded six cards, ignoring the 14-modelo catalog | CLOSED — generated per persona from applicable modelos |
+| 2 | `Recurrence` could not express the 30 January exception | CLOSED — `dueDayByMonth` override; 303 and 130 close 30 Jan, 111/115/349 on the 20th |
+| 3 | 130 applied without the 70 %-retención exemption test | OPEN — the card now says so in its rule rather than asserting the obligation silently |
+| 4 | Cuota amount, tramo, regularización, tarifa plana clock | OPEN — blocked on the TGSS driver |
+| 5 | Debts, aplazamientos, open expedientes have no card | OPEN |
+| 6 | Pluriactividad refund right | OPEN |
+| 7 | Retención rate to apply on issued invoices | OPEN |
+| 8 | IT / cese de actividad | OPEN — blocked on TGSS |
+| 9 | Nothing infers `withholds-irpf` or `pays-business-rent` | OPEN — both are observable from Holded (payments carrying retención, rent expense lines) |
+
+Coverage after this pass: **filing deadlines are complete for any persona whose
+filer kinds Sede can infer**, which is the largest category and the one that was
+structurally broken. Everything under B, D, E and F remains open, and four of
+those eight items are blocked behind the same missing TGSS driver — which makes
+that driver the single highest-value next build, not another card.

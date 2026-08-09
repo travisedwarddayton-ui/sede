@@ -77,20 +77,57 @@ describe('RETA base-change window', () => {
 describe('buildAlerts', () => {
   const base = { now: at('2026-08-09'), certNotAfter: null, dehu: { connected: false } };
 
-  test('returns exactly the six chosen alerts', () => {
+  // The screen used to be a fixed six regardless of who was looking. It is now
+  // the standing cards plus whatever the tenant's own filer kinds make theirs,
+  // so these assert the SHAPE rather than a membership list that would have to
+  // be edited every time a modelo is added.
+  test('with no filer kinds, only the standing cards appear and no filing is guessed', () => {
     const ids = buildAlerts(base).map((a) => a.id);
-    assert.equal(ids.length, 6);
-    assert.deepEqual(new Set(ids), new Set([
-      'dehu-10-day', 'cert-expiry', 'quarterly-303-130',
-      'reta-base-window', 'renta-obligation', 'verifactu',
-    ]));
+    assert.deepEqual(new Set(ids), new Set(['dehu-10-day', 'cert-expiry', 'verifactu', 'reta-base-window']));
+    assert.ok(!ids.some((id) => /^modelo-|^quarterly-/.test(id)),
+      'a filing was asserted for someone whose position is unknown');
   });
 
-  test('every card carries a checkable source', () => {
-    for (const a of buildAlerts(base)) {
-      assert.ok(a.source?.url?.startsWith('http'), `${a.id} has no source url`);
-      assert.ok(a.source.label.length > 4, `${a.id} has no source label`);
+  test('filings are derived from the tenant, not from a fixed list', () => {
+    const ids = (kinds) => buildAlerts({ ...base, filerKinds: kinds }).map((a) => a.id);
+
+    const solo = ids(['autonomo']);
+    assert.ok(solo.includes('quarterly-303-130'), 'an autónomo files 303 and 130 together');
+    assert.ok(solo.includes('modelo-100'), 'an autónomo files Renta');
+    // 111 and 115 are conditions, not identities: no employees and no business
+    // premises means no such filing, and telling them otherwise is a false debt.
+    assert.ok(!solo.includes('modelo-111'), 'a solo autónomo was told to file 111');
+    assert.ok(!solo.includes('modelo-115'), 'a solo autónomo was told to file 115');
+    assert.ok(!solo.includes('modelo-349'), 'a non-exporter was told to file 349');
+
+    assert.ok(ids(['autonomo', 'withholds-irpf']).includes('modelo-111'));
+    assert.ok(ids(['autonomo', 'pays-business-rent']).includes('modelo-115'));
+    assert.ok(ids(['autonomo', 'has-eu-intracom']).includes('modelo-349'));
+
+    const soc = ids(['sociedad']);
+    assert.ok(soc.includes('modelo-200'), 'a sociedad files Impuesto sobre Sociedades');
+    assert.ok(!soc.includes('modelo-130'), 'a sociedad was told to file the autónomo pago fraccionado');
+  });
+
+  test('cards built on candidate kinds are marked unconfirmed', () => {
+    const grounded = buildAlerts({ ...base, filerKinds: ['autonomo'] })
+      .find((a) => a.id === 'quarterly-303-130');
+    const guessed = buildAlerts({ ...base, filerKinds: ['autonomo'], filerKindsAreCandidates: true })
+      .find((a) => a.id === 'quarterly-303-130');
+    assert.equal(grounded.grounded, true);
+    assert.equal(guessed.grounded, false, 'a card built on a guess claimed to be grounded');
+  });
+
+  test('every card states a rule, and any source it cites is real', () => {
+    // A generated card has no URL to cite — the calendario catalog carries a
+    // corpus anchor, not a link — so `source` is optional. What is NOT optional
+    // is the rule: a card nobody can check is a card asserting authority.
+    for (const a of buildAlerts({ ...base, filerKinds: ['autonomo', 'withholds-irpf'] })) {
       assert.ok(a.rule.length > 40, `${a.id} states no rule`);
+      if (a.source) {
+        assert.ok(a.source.url.startsWith('http'), `${a.id} has a source with no url`);
+        assert.ok(a.source.label.length > 4, `${a.id} has a source with no label`);
+      }
     }
   });
 
@@ -159,15 +196,17 @@ describe('buildAlerts', () => {
     assert.ok(!/2026/.test(c.headline), 'must not quote the withdrawn 2026 date');
   });
 
-  test('after the Renta campaign closes it says so rather than counting down', () => {
-    const c = buildAlerts(base).find((a) => a.id === 'renta-obligation');
-    assert.match(c.headline, /2025 campaign closed/);
+  test('outside the Renta window it points at the next opening, not a dead campaign', () => {
+    const c = buildAlerts({ ...base, filerKinds: ['autonomo'] }).find((a) => a.id === 'modelo-100');
+    assert.match(c.headline, /^Opens in \d+ days$/);
+    // The researched rule survives the move to generated cards: the thresholds
+    // people quote do not protect anyone who was autónomo during the year.
     assert.match(c.rule, /13\/2022/);
   });
 
-  test('during the campaign it counts down to 30 June', () => {
-    const c = buildAlerts({ ...base, now: at('2026-05-01') })
-      .find((a) => a.id === 'renta-obligation');
-    assert.match(c.headline, /Closes in 60 days/);
+  test('during the campaign it counts down to the close, not the opening', () => {
+    const c = buildAlerts({ ...base, now: at('2026-05-01'), filerKinds: ['autonomo'] })
+      .find((a) => a.id === 'modelo-100');
+    assert.match(c.headline, /Due in 60 days/);
   });
 });
