@@ -1568,6 +1568,104 @@ app.get('/api/profile', requireAuthApi, async (req, res) => {
  * self-reported, and the agent is told which it is. That is a very different
  * claim from "we read it", and the grounding block keeps them apart.
  */
+/**
+ * Probe candidate residence-status sources with the warm certificate.
+ *
+ * Measure before building. Four systems could plausibly hold the permit, and
+ * asserting which one does without asking them is exactly the mistake that put
+ * "Sede cannot read this" in front of the user. This authenticates against each
+ * with the cert and reports what came back, so the next node is built against
+ * evidence rather than a guess.
+ */
+app.post('/api/residence/probe', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) { res.status(401).json({ error: 'no tenant' }); return; }
+    const { certBrowserFetch } = await import('./core/login/cert-browser.js');
+
+    const CANDIDATES = [
+      { id: 'carpeta',  url: 'https://carpetaciudadana.gob.es/', origins: ['https://carpetaciudadana.gob.es'] },
+      { id: 'policia',  url: 'https://sede.policia.gob.es/portalCiudadano/', origins: ['https://sede.policia.gob.es'] },
+      { id: 'mercurio', url: 'https://sede.administracionespublicas.gob.es/expedientes/', origins: ['https://sede.administracionespublicas.gob.es'] },
+      { id: 'importass',url: 'https://portal.seg-social.gob.es/wps/portal/importass/importass/Inicio', origins: ['https://portal.seg-social.gob.es', 'https://sede-tu.seg-social.gob.es'] },
+    ];
+
+    const out: any[] = [];
+    for (const cand of CANDIDATES) {
+      try {
+        const pages = await certBrowserFetch({
+          tenantId: user.tenantId as any,
+          certOrigins: cand.origins,
+          urls: [cand.url],
+        });
+        const pg: any = pages?.[0] ?? {};
+        const text = String(pg.textContent ?? '').replace(/\s+/g, ' ');
+        out.push({
+          id: cand.id,
+          status: pg.status ?? 0,
+          finalUrl: pg.finalUrl,
+          title: (pg.title ?? '').slice(0, 90),
+          // Markers that would indicate we got past the front door, and any
+          // permit vocabulary worth chasing.
+          signedIn: /cerrar sesi[oó]n|mi carpeta|[aá]rea personal|mis datos|desconectar/i.test(text),
+          permitWords: ['TIE','NIE','permiso','residencia','autorizaci[oó]n','extranjer','expediente','tarjeta']
+            .filter((w) => new RegExp(w, 'i').test(text)),
+          textLen: text.length,
+          error: pg.error,
+        });
+      } catch (err: any) {
+        out.push({ id: cand.id, status: 0, error: String(err?.message ?? err).slice(0, 160) });
+      }
+    }
+    res.json({ probedAt: new Date().toISOString(), results: out });
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
+/**
+ * Same hosts, different transport.
+ *
+ * The browser probe failed identically on four unrelated portals, while AEAT
+ * succeeds — and AEAT is the ONLY path that does not use the browser. It uses
+ * Node https with `pfx`. So the variable to isolate is the transport, not the
+ * portals. This runs the candidates through the mTLS client and compares.
+ */
+app.post('/api/residence/mtls-probe', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) { res.status(401).json({ error: 'no tenant' }); return; }
+    const { aeatRequest } = await import('./core/aeat/mtls-client.js');
+
+    const HOSTS = [
+      { id: 'policia',  host: 'sede.policia.gob.es',                   path: '/portalCiudadano/_es/index.php' },
+      { id: 'carpeta',  host: 'carpetaciudadana.gob.es',               path: '/carpeta/clave.htm' },
+      { id: 'mercurio', host: 'sede.administracionespublicas.gob.es',  path: '/expedientes/' },
+      { id: 'importass',host: 'sede-tu.seg-social.gob.es',             path: '/wps/portal/tussR/tuss/Inicio/' },
+    ];
+    const out: any[] = [];
+    for (const h of HOSTS) {
+      try {
+        const r = await aeatRequest(user.tenantId, { host: h.host, path: h.path, timeoutMs: 20000 });
+        const t = String(r.text ?? '').replace(/\s+/g, ' ');
+        out.push({
+          id: h.id, status: r.status, certAccepted: r.certAccepted,
+          finalUrl: r.finalUrl, bytes: t.length,
+          signedIn: /cerrar sesi[oó]n|[aá]rea personal|mis datos|mi carpeta/i.test(t),
+          permitWords: ['TIE','permiso de residencia','autorizaci[oó]n de residencia','extranjer','expediente']
+            .filter((w) => new RegExp(w, 'i').test(t)),
+          snippet: t.slice(0, 160),
+        });
+      } catch (err: any) {
+        out.push({ id: h.id, error: String(err?.message ?? err).slice(0, 180) });
+      }
+    }
+    res.json({ results: out });
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
 /** Resolve residence status across every source that could speak. Idempotent. */
 app.get('/api/residence-status', requireAuthApi, async (req, res) => {
   try {
