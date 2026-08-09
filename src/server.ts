@@ -195,12 +195,25 @@ app.use(
     store: sessionStore,
     cookie: {
       httpOnly: true,
-      // Secure cookies require HTTPS. Default to production-mode behaviour, but
-      // allow an explicit override (COOKIE_SECURE=false) for local Docker over
-      // plain http://localhost where NODE_ENV=production is otherwise correct.
+      sameSite: 'lax',          // explicit; also the browser default when absent
+      // 'auto' is deliberate and is the difference between "works" and "loops
+      // back to the login page forever".
+      //
+      // A hard `true` means express-session SILENTLY WITHHOLDS Set-Cookie on any
+      // request it does not consider secure. Over the Cloudflare edge that is
+      // fine. But reach the same app over plain HTTP — http://localhost:3201, a
+      // tailnet hostname, a LAN IP, a port-forward — and no cookie is ever
+      // issued, every subsequent request is anonymous, and the user bounces
+      // straight back to sign-in with nothing in the log to explain it.
+      //
+      // 'auto' keeps Secure wherever the connection really is HTTPS (which,
+      // with `trust proxy` set above, includes everything arriving via
+      // cloudflared) and degrades to a plain cookie only on genuinely local
+      // plaintext access. COOKIE_SECURE still forces the old behaviour if a
+      // deployment ever needs it.
       secure: process.env.COOKIE_SECURE !== undefined
         ? process.env.COOKIE_SECURE === 'true'
-        : process.env.NODE_ENV === 'production',
+        : 'auto',
       maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
     },
   }),
@@ -231,7 +244,12 @@ app.use(
       // Hot-iterating files: never cache, so users always get the latest
       // build without needing to hard-refresh. Includes the agentic-login
       // popup so JS changes to status/overlay handling apply immediately.
+      // login.js and index.html are in this list because a cached sign-in page
+      // is indistinguishable from a broken sign-in page, and Cloudflare caches
+      // .js by default.
       if (filePath.endsWith('app.js')
+       || filePath.endsWith('login.js')
+       || filePath.endsWith('index.html')
        || filePath.endsWith('style.css')
        || filePath.endsWith('remote-browser.html')) {
         res.setHeader('Cache-Control', 'no-store');
@@ -1418,6 +1436,40 @@ app.delete('/api/agents/:agentId/history', requireAuthApi, async (req, res) => {
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', product: 'sede', version: '0.1.0' });
+});
+
+/**
+ * Session/proxy diagnostic. Open this in the browser that is misbehaving — it
+ * reports how the SERVER sees that exact request, which is the one thing no
+ * amount of local reproduction can tell you.
+ *
+ * `willIssueSecureCookie: false` while `youAreOn: https` means the proxy-trust
+ * chain is broken. `youAreOn: http` means you are reaching the origin directly,
+ * not through Cloudflare. `hasSession: true, hasUser: false` means the cookie
+ * works but the login never attached a user.
+ *
+ * Deliberately unauthenticated — it must be reachable precisely when auth is
+ * broken. It echoes only request metadata the caller already controls, plus
+ * booleans. No session contents, no identifiers, no cert data.
+ */
+app.get('/api/health/session', (req, res) => {
+  const cookieSecure = (req.session as any)?.cookie?.secure;
+  res.json({
+    youAreOn:              req.protocol,                  // 'https' via CF, 'http' if direct
+    reqSecure:             req.secure,
+    trustProxySetting:     app.get('trust proxy fn') ? 'configured' : 'none',
+    forwardedProto:        req.get('x-forwarded-proto') ?? null,
+    seenClientIp:          req.ip,
+    cookieSecurePolicy:    cookieSecure === 'auto' ? 'auto' : cookieSecure,
+    willIssueSecureCookie: req.secure,
+    sentCookieHeader:      !!req.get('cookie'),
+    hasSession:            !!req.session,
+    hasUser:               !!(req.session as any)?.user,
+    hint: req.secure
+      ? 'Connection looks correct. If login still loops, check hasUser after signing in.'
+      : 'Server does not consider this connection secure. If the URL bar says https, the '
+      + 'proxy-trust chain is broken; if it says http, you are bypassing Cloudflare.',
+  });
 });
 
 app.get('/api/health/tax-kb', async (_req, res) => {
