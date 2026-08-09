@@ -346,10 +346,23 @@ async function callChatCompletion(
   },
 ): Promise<OAIChatCompletion> {
   const url = cfg.url.replace(/\/+$/, '') + '/chat/completions';
-  // If the agent specifies a model field that maps to vLLM, use it. Otherwise
-  // fall back to the env default. Agent template can set model='qwen' and the
-  // env override pins the actual served model name.
-  const modelParam = body.model && !body.model.startsWith('claude-') ? body.model : cfg.model;
+  // Resolve the agent's model field to something vLLM will actually serve.
+  //
+  // 'qwen' and 'local:*' are LOGICAL names, not model ids. provisioner.ts
+  // stamps `model: 'qwen'` onto every agent config at provision time and those
+  // configs are persisted, so passing the string through literally made every
+  // chat fail with `The model "qwen" does not exist` the moment the served
+  // model was named anything else — which it is: qwen3-30b. Resolving here
+  // rather than in the provisioner also fixes tenants provisioned before this,
+  // without a data migration.
+  //
+  // Anything else is honoured as written, so a config CAN pin a specific
+  // served model on purpose.
+  const LOGICAL = /^(qwen|local:.*)$/i;
+  const asked = body.model;
+  const modelParam = asked && !asked.startsWith('claude-') && !LOGICAL.test(asked)
+    ? asked
+    : cfg.model;
 
   const abort = new AbortController();
   const t = setTimeout(() => abort.abort(), STREAM_TURN_TIMEOUT_MS);

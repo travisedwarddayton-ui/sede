@@ -2636,3 +2636,72 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
   .home-head h1 { font-size: 22px; }
   .alerts { grid-template-columns: 1fr; }
 }
+
+/* ── Agent sheet ───────────────────────────────────────────────────────────
+   Ported from Apostles' material.html. On desktop this is simply the page: the
+   sheet fills the column and the handle is not drawn. On a phone it becomes a
+   bottom drawer over the home board — the deadlines keep the screen, and the
+   conversation is summoned and dismissed.
+
+   Why a wrapper at all: app.js replaces #main-area's innerHTML for every agent
+   view, so the handle has to be a sibling inside the sheet rather than inside
+   the node that gets overwritten. */
+.sheet { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* No agent open = no sheet. :empty is exact here because app.js always writes
+   markup, never whitespace, so the node is genuinely empty until it isn't. */
+.sheet:has(#main-area:empty) { display: none; }
+/* On a wide screen the board and an open agent are alternatives, not layers. */
+.content:has(#main-area:not(:empty)) > .home { display: none; }
+
+.drawer-handle { display: none; }
+.sheet-backdrop {
+  display: none; position: fixed; inset: 0; z-index: 39;
+  background: rgba(11,27,58,.28); opacity: 0; pointer-events: none;
+  transition: opacity .28s;
+}
+.sheet-backdrop.show { opacity: 1; pointer-events: auto; }
+
+@media (max-width: 760px) {
+  /* The board keeps the screen; the sheet sits over it. */
+  .content:has(#main-area:not(:empty)) > .home { display: block; }
+
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; min-width: 0;
+    height: min(82dvh, 640px); background: var(--card);
+    border-top: 1px solid var(--line); border-radius: 16px 16px 0 0;
+    box-shadow: 0 -10px 34px rgba(11,27,58,.16);
+    /* 56px of it stays on screen so the conversation is always one tap away
+       and never disappears with no way back. Matches PEEK in dashboard.html. */
+    transform: translateY(calc(100% - 56px));
+    transition: transform .28s cubic-bezier(.4,0,.2,1); will-change: transform;
+  }
+  .sheet.open { transform: translateY(0); }
+  .sheet.dragging { transition: none; }   /* the finger sets the position, not the easing */
+
+  .drawer-handle {
+    display: flex; flex: 0 0 auto; flex-direction: column; align-items: center; gap: 6px;
+    padding: 8px 16px 10px; cursor: grab; touch-action: none;
+    user-select: none; -webkit-user-select: none;
+    background: var(--card); border-radius: 16px 16px 0 0;
+  }
+  .drawer-handle .grip { width: 38px; height: 4px; border-radius: 2px; background: #d5dbea; }
+  .drawer-handle .dh-row {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 700; color: var(--brand);
+  }
+  .drawer-handle .chev { transition: transform .25s; color: var(--muted); }
+  .sheet.open .drawer-handle .chev { transform: rotate(180deg); }
+  .drawer-handle:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+
+  .sheet-backdrop { display: block; }
+
+  /* The composer has to clear the home indicator, or the send button sits
+     under it on any phone with a gesture bar. */
+  .sheet .chat-input-area, .sheet .bk151-input-bar {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  /* The home board scrolls the whole page behind the sheet; the peek strip
+     would otherwise cover the last card. */
+  .content:has(#main-area:not(:empty)) > .home { padding-bottom: 84px; }
+}

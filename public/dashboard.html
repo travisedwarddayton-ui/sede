@@ -83,19 +83,43 @@
         <div class="tb-avatar" id="tb-avatar">·</div>
       </div>
 
-      <main class="main" id="main-area">
-        <!-- Home. Replaced wholesale by app.js once an agent is opened. -->
-        <div class="home">
-          <div class="home-head">
-            <h1>What needs watching</h1>
-            <p>Six deadlines that cost autónomos money. Dates are worked out from
-               your certificate and today, not from a saved snapshot.</p>
-          </div>
-          <div class="alerts" id="alerts" aria-busy="true">
-            <div class="alerts-loading">Working out your dates…</div>
-          </div>
+      <!-- Home board. Stays mounted. On a phone it keeps the screen while the
+           agent sheet slides over it, so closing the chat returns you to your
+           deadlines instead of a blank pane. -->
+      <div class="home" id="home-board">
+        <div class="home-head">
+          <h1>What needs watching</h1>
+          <p>Six deadlines that cost autónomos money. Dates are worked out from
+             your certificate and today, not from a saved snapshot.</p>
         </div>
-      </main>
+        <div class="alerts" id="alerts" aria-busy="true">
+          <div class="alerts-loading">Working out your dates…</div>
+        </div>
+      </div>
+
+      <div class="sheet-backdrop" id="sheetBackdrop"></div>
+
+      <!-- Agent surface. app.js owns #main-area and replaces its innerHTML, so
+           the handle is a sibling INSIDE the sheet: it has to travel with the
+           sheet without being inside the node that gets overwritten. -->
+      <div class="sheet" id="sheet">
+        <div class="drawer-handle" id="sheetHandle" role="button" tabindex="0"
+             aria-expanded="false" aria-controls="main-area" aria-label="Open the agent">
+          <span class="grip"></span>
+          <span class="dh-row">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span id="sheetLabel">Ask Sede</span>
+            <svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="18 15 12 9 6 15"/>
+            </svg>
+          </span>
+        </div>
+        <main class="main" id="main-area"></main>
+      </div>
 
     </div>
   </div>
@@ -160,6 +184,86 @@
         if (el && me && me.name) el.textContent = me.name.trim().charAt(0).toUpperCase();
       })
       .catch(function () { /* the bar is chrome; a missing initial is not an error */ });
+  })();
+
+  // Mobile bottom sheet for the agent, ported from Apostles' material.html.
+  // Same shape: the page owns the screen, the conversation is a drawer that
+  // peeks, opens on a tap or a drag, and closes again. The difference is what
+  // sits behind it — here it is your deadlines, so closing the chat is a
+  // return to something useful rather than to a blank pane.
+  (function () {
+    var sheet    = document.getElementById('sheet'),
+        handle   = document.getElementById('sheetHandle'),
+        backdrop = document.getElementById('sheetBackdrop'),
+        label    = document.getElementById('sheetLabel'),
+        area     = document.getElementById('main-area');
+    if (!sheet || !handle || !backdrop || !area) return;
+
+    var PEEK = 56;                                   // visible height when minimised; matches CSS
+    var mobile = function () { return window.innerWidth <= 760; };
+    var open = false;
+
+    function setOpen(v) {
+      open = v;
+      sheet.classList.toggle('open', v);
+      backdrop.classList.toggle('show', v && mobile());
+      handle.setAttribute('aria-expanded', String(v));
+      handle.setAttribute('aria-label', v ? 'Close the agent' : 'Open the agent');
+      sheet.style.transform = '';                    // final states live in CSS classes
+      document.body.style.overflow = (v && mobile()) ? 'hidden' : '';
+    }
+
+    backdrop.addEventListener('click', function () { setOpen(false); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && open) setOpen(false); });
+    handle.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); }
+    });
+
+    // Opening an agent is an explicit "I want to talk to this" — so the sheet
+    // comes up with it. app.js owns that render, so we watch the node instead
+    // of reaching into it. The name in the handle follows the active agent, so
+    // the peek strip says what is behind it rather than a generic label.
+    new MutationObserver(function () {
+      var active = document.querySelector('.agent-item.active .agent-name, .agent-child.active .agent-name');
+      if (label) label.textContent = active ? ('Ask ' + active.textContent.trim()) : 'Ask Sede';
+      if (mobile() && area.children.length) setOpen(true);
+    }).observe(area, { childList: true });
+
+    // ── drag ────────────────────────────────────────────────────────────────
+    var closedOff = function () { return sheet.getBoundingClientRect().height - PEEK; };
+    var dragging = false, moved = false, sy = 0, st = 0, startOff = 0;
+
+    handle.addEventListener('pointerdown', function (e) {
+      if (!mobile()) return;
+      dragging = true; moved = false; sy = e.clientY; st = e.timeStamp;
+      startOff = open ? 0 : closedOff();
+      sheet.classList.add('dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    handle.addEventListener('pointermove', function (e) {
+      if (!dragging) return;
+      var dy = e.clientY - sy;
+      if (Math.abs(dy) > 6) moved = true;
+      sheet.style.transform = 'translateY(' + Math.max(0, Math.min(startOff + dy, closedOff())) + 'px)';
+    });
+    function release(e) {
+      if (!dragging) return;
+      dragging = false;
+      sheet.classList.remove('dragging');
+      try { handle.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (!moved) { setOpen(!open); return; }        // a tap toggles
+      var dy = e.clientY - sy, dt = Math.max(1, e.timeStamp - st), v = dy / dt;
+      if (Math.abs(v) > 0.35) setOpen(v < 0);        // a flick wins over position
+      else setOpen((startOff + dy) < closedOff() / 2);
+    }
+    handle.addEventListener('pointerup', release);
+    handle.addEventListener('pointercancel', release);
+
+    // Back on a wide screen the sheet is just the page again; drop the state
+    // so a stale body scroll-lock cannot survive the rotation.
+    matchMedia('(max-width: 760px)').addEventListener('change', function (m) {
+      if (!m.matches) setOpen(false);
+    });
   })();
 
   // Home alerts. Every value is computed server-side in core/alerts/catalog.ts
