@@ -57,18 +57,39 @@ export function buildLoginSummary(system: SourceKind, pages: CapturedPage[]): { 
   const anyAccepted = pages.some((p) => p.certAccepted);
   const requiresClave = pages.some((p) => !p.certAccepted && p.status > 0);
 
+  /**
+   * status 0 means the navigation threw: DNS, TLS, timeout, a rejected client
+   * certificate at handshake time. No HTTP response ever arrived.
+   *
+   * That is NOT the same as the portal answering and declining to log us in,
+   * and saying "cert NOT accepted" for both told the operator the certificate
+   * was refused when the portal may never have been reached. The two have
+   * different fixes, so they get different sentences, and the first underlying
+   * error is carried through instead of being dropped.
+   */
+  const answered  = pages.filter((p) => p.status > 0);
+  const noAnswer  = pages.length > 0 && answered.length === 0;
+  const firstErr  = pages.find((p) => p.error)?.error;
+
   const notes: string[] = [];
   if (allAccepted) notes.push(`${system}_cert_ok`);
   else if (anyAccepted) notes.push(`${system}_cert_partial`);
+  else if (noAnswer) notes.push(`${system}_no_response`);
   else notes.push(`${system}_cert_failed`);
   if (requiresClave) notes.push(`${system}_clave_fallback_required`);
   if (pages.some((p) => p.error)) notes.push(`${system}_errors_present`);
+  if (firstErr) notes.push(`${system}_first_error: ${String(firstErr).split('\n')[0].slice(0, 300)}`);
 
   const summary = allAccepted
     ? `${system}: cert accepted on all ${pages.length} probe URL(s).`
     : anyAccepted
       ? `${system}: cert accepted on ${pages.filter((p) => p.certAccepted).length}/${pages.length} URL(s).`
-      : `${system}: cert NOT accepted. ${requiresClave ? 'Cl@ve fallback required.' : 'Login failed.'}`;
+      : noAnswer
+        ? `${system}: no response from the portal on ${pages.length} URL(s) — nothing was read, and `
+          + 'the certificate was never judged'
+          + (firstErr ? `. First error: ${String(firstErr).split('\n')[0].slice(0, 160)}` : '.')
+        : `${system}: the portal answered but did not accept the certificate. `
+          + (requiresClave ? 'Cl@ve fallback required.' : 'Login failed.');
 
   return { summary, notes };
 }

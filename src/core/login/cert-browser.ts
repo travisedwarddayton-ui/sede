@@ -140,6 +140,17 @@ export async function certBrowserFetch(input: CertBrowserFetchInput): Promise<Ca
         ? input.certAcceptedDetector(finalUrl, html, status)
         : defaultCertAcceptedDetector(finalUrl, html, status);
 
+      // A failed portal read used to leave no trace anywhere: the per-URL error
+      // was captured on the CapturedPage, dropped by recordSource (which keeps
+      // only kind/ok/error for the run as a whole), and never logged. All the
+      // operator saw was "cert NOT accepted", which does not distinguish a
+      // portal that refused the certificate from one that never answered.
+      // Status 0 means no HTTP response at all, so it is logged loudest.
+      console.log(`[cert-browser] ${status === 0 ? 'NO RESPONSE' : status} ${url}`
+        + (finalUrl !== url ? ` -> ${finalUrl}` : '')
+        + ` certAccepted=${certAccepted} in ${Date.now() - t0}ms`
+        + (error ? ` :: ${String(error).split('\n')[0].slice(0, 300)}` : ''));
+
       results.push({
         url,
         finalUrl,

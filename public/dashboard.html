@@ -376,6 +376,23 @@
      * signed in with IS the credential, so the button does the work rather
      * than sending them to a settings screen.
      */
+    /**
+     * Why a failure message is queued rather than written straight to the DOM:
+     * runFetch triggers a re-render, and the renderers are async. Prepending
+     * the note immediately put it above a "Reading your notifications…"
+     * placeholder, and the moment that render's own fetch resolved it set
+     * innerHTML and destroyed the note. The user was left on a screen saying
+     * nothing was checked, with the reason gone. So the note waits here and
+     * whichever renderer lands next emits it as part of its own output.
+     */
+    var PENDING_NOTE = '';
+    function noteHtml() {
+      if (!PENDING_NOTE) return '';
+      var h = '<div class="fetch-note">' + esc(PENDING_NOTE) + '</div>';
+      PENDING_NOTE = '';
+      return h;
+    }
+
     function runFetch(btn, busyEl) {
       var label = btn ? btn.textContent : '';
       if (btn) { btn.disabled = true; btn.textContent = 'Reading DEHú…'; }
@@ -388,24 +405,17 @@
         .then(function (d) {
           if (btn) { btn.disabled = false; btn.textContent = label; }
           if (busyEl) busyEl.classList.remove('alert--busy');
+          // Say what happened. "Nothing found" and "could not read it" are
+          // opposite claims and must never be shown as the same thing.
+          if (!d.ok) PENDING_NOTE = 'Could not read DEHú. ' + (d.summary || 'Unknown error.');
           // Re-render whichever screen we are on so the result is visible.
           if (host.className === 'drill') renderNotifications(); else renderAlerts();
-          if (!d.ok) {
-            var w = document.createElement('div');
-            w.className = 'fetch-note';
-            // Say what happened. "Nothing found" and "could not read it" are
-            // opposite claims and must never be shown as the same thing.
-            w.textContent = 'Could not read DEHú: ' + (d.summary || 'unknown error');
-            host.prepend(w);
-          }
         })
         .catch(function (e) {
           if (btn) { btn.disabled = false; btn.textContent = label; }
           if (busyEl) busyEl.classList.remove('alert--busy');
-          var w = document.createElement('div');
-          w.className = 'fetch-note';
-          w.textContent = 'Could not reach Sede: ' + e.message;
-          host.prepend(w);
+          PENDING_NOTE = 'Could not reach Sede: ' + e.message;
+          if (host.className === 'drill') renderNotifications(); else renderAlerts();
         });
     }
 
@@ -531,7 +541,8 @@
           var live  = list.filter(function (a) { return a.live; });
           var later = list.filter(function (a) { return !a.live; });
 
-          host.innerHTML = (live.length
+          host.innerHTML = noteHtml()
+            + (live.length
               ? live.map(card).join('')
               : '<div class="alerts-none">Nothing due in the next 60 days.</div>')
             + laterLine(later);
@@ -539,7 +550,7 @@
         .catch(function (e) {
           host.removeAttribute('aria-busy');
           // An empty screen is an invitation to act, and a failure says what to do.
-          host.innerHTML = '<div class="alerts-loading">Could not work out your dates ('
+          host.innerHTML = noteHtml() + '<div class="alerts-loading">Could not work out your dates ('
             + esc(e.message) + '). Reload to try again.</div>';
         });
     }
@@ -1181,11 +1192,12 @@
             +   '<h1>Official notifications</h1>'
             +   '<p>Each one is deemed legally served ten calendar days after it is made '
             +      'available, opened or not.</p>'
-            + '</div>' + body;
+            + '</div>' + noteHtml() + body;
         })
         .catch(function (e) {
           host.innerHTML = '<div class="drill-head"><button class="drill-back" id="drill-back" '
-            + 'type="button">‹ Alerts</button></div><div class="alerts-loading">Could not read your '
+            + 'type="button">‹ Alerts</button></div>' + noteHtml()
+            + '<div class="alerts-loading">Could not read your '
             + 'notifications (' + esc(e.message) + ').</div>';
         });
     }
