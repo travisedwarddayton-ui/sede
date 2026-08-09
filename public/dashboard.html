@@ -2,7 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <!-- Installable: on a phone this is what removes the browser chrome and makes
+       it read as an app rather than a page. -->
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#f4f6fb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Sede" />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
   <title>Sede</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -121,6 +131,37 @@
         <main class="main" id="main-area"></main>
       </div>
 
+
+      <!-- Bottom tabs. The phone's primary navigation, replacing the hamburger:
+           a drawer you have to discover is not how a native app is navigated.
+           The Ask strip docks directly above this, the way a now-playing bar
+           sits above the tabs — same idea, and the reason both stay reachable
+           no matter how far you have scrolled. -->
+      <nav class="tabbar" id="tabbar" role="tablist" aria-label="Sections">
+        <button class="tab is-on" data-tab="alerts" role="tab" aria-selected="true" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2z"/>
+            <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8z"/>
+          </svg>
+          <span>Alerts</span>
+        </button>
+        <button class="tab" data-tab="notifications" role="tab" aria-selected="false" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 4h16v12H8l-4 4z"/>
+          </svg>
+          <span>Notices</span>
+        </button>
+        <button class="tab" data-tab="agents" role="tab" aria-selected="false" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.2"/>
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>
+          </svg>
+          <span>Agents</span>
+        </button>
+      </nav>
     </div>
   </div>
 
@@ -361,6 +402,35 @@
         });
     }
 
+
+    function renderAgents() {
+      head.hidden = true;
+      host.className = 'drill';
+      host.innerHTML = '<div class="alerts-loading">Loading agents…</div>';
+      fetch('/api/agents', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (d) {
+          var list = Array.isArray(d) ? d : (d.agents || []);
+          host.innerHTML = ''
+            + '<div class="drill-head"><h1>Agents</h1>'
+            +   '<p>Pick one and it opens in the panel at the bottom, so you keep this screen.</p></div>'
+            + (list.length
+                ? '<ul class="agentcards">' + list.map(function (a) {
+                    return '<li><button class="agentcard" data-agent="' + esc(a.agentId) + '" type="button">'
+                      +      '<span class="agentcard-icon">' + esc(a.icon || '•') + '</span>'
+                      +      '<span class="agentcard-text"><b>' + esc(a.name || a.agentId) + '</b>'
+                      +        '<span>' + esc(a.hint || '') + '</span></span>'
+                      +      '<span class="agentcard-go" aria-hidden="true">›</span>'
+                      +    '</button></li>';
+                  }).join('') + '</ul>'
+                : '<div class="drill-empty"><p>No agents yet.</p><p class="drill-empty-sub">'
+                  + 'They appear once your certificate is read and sources are connected.</p></div>');
+        })
+        .catch(function (e) {
+          host.innerHTML = '<div class="alerts-loading">Could not load agents (' + esc(e.message) + ').</div>';
+        });
+    }
+
     // ── Drill-in: the notifications behind the DEHú card ────────────────────
     function clockLabel(n) {
       if (n.expired) {
@@ -433,11 +503,49 @@
         if (b) b.click();
         return;
       }
+      var pick = e.target.closest('[data-agent]');
+      if (pick) {
+        // Drive the row app.js created rather than reimplementing its render.
+        var row = document.querySelector('.agent-item[data-id="' + pick.getAttribute('data-agent') + '"]');
+        if (row) row.click();
+        return;
+      }
       var drill = e.target.closest('[data-drill]');
-      if (drill && drill.getAttribute('data-drill') === 'notifications') renderNotifications();
+      if (drill && drill.getAttribute('data-drill') === 'notifications') {
+        var tab = document.querySelector('.tab[data-tab="notifications"]');
+        if (tab && getComputedStyle(document.getElementById('tabbar')).display !== 'none') tab.click();
+        else renderNotifications();
+      }
     });
 
+    // The tab bar drives these; keep one implementation rather than a second
+    // copy that can drift.
+    window.SedeHome = { alerts: renderAlerts, notifications: renderNotifications, agents: renderAgents };
     renderAlerts();
+  })();
+
+  // Bottom tabs.
+  (function () {
+    var bar = document.getElementById('tabbar');
+    if (!bar) return;
+    bar.addEventListener('click', function (e) {
+      var t = e.target.closest('.tab');
+      if (!t || !window.SedeHome) return;
+      bar.querySelectorAll('.tab').forEach(function (b) {
+        var on = b === t;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      var fn = window.SedeHome[t.getAttribute('data-tab')];
+      if (fn) fn();
+      var board = document.getElementById('home-board');
+      if (board) board.scrollTop = 0;
+    });
+    // Deep link from the manifest shortcut.
+    if (location.hash === '#notifications') {
+      var n = bar.querySelector('.tab[data-tab="notifications"]');
+      if (n) setTimeout(function () { n.click(); }, 300);
+    }
   })();
   </script>
 

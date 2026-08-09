@@ -2771,3 +2771,91 @@ button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
   .notif-clock { flex: 0 0 auto; flex-direction: row; align-items: baseline; gap: 8px; }
   .drill-head h1 { font-size: 22px; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   NATIVE FEEL (phone)
+   The tells that give a web app away are not the layout — they are the blue
+   tap flash, text selecting when you meant to scroll, the body rubber-banding
+   behind a fixed bar, and navigation hidden behind a hamburger. Removed one at
+   a time below. Structure follows the now-playing model: a persistent tab bar
+   with the conversation docked directly above it.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.tabbar { display: none; }
+
+@media (max-width: 760px) {
+  /* Chrome should never feel like a document. Content still selects. */
+  .topbar, .tabbar, .drawer-handle, .sidebar, .alert-head, .agentcard {
+    -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+  }
+  * { -webkit-tap-highlight-color: transparent; }
+  /* No rubber-band behind the fixed bars; panels own their own scrolling. */
+  html, body { overscroll-behavior-y: none; }
+  .home { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+
+  .tabbar {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
+    background: rgba(255,255,255,.94); backdrop-filter: saturate(180%) blur(14px);
+    border-top: 1px solid var(--line);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  }
+  .tab {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    background: none; border: 0; cursor: pointer; padding: 7px 4px 5px;
+    font: inherit; font-size: 10.5px; font-weight: 600; letter-spacing: .1px;
+    color: var(--muted); border-radius: 12px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tab svg { width: 22px; height: 22px; }
+  .tab.is-on { color: var(--brand); }
+  .tab:active { transform: scale(.94); transition: transform .06s; }
+
+  /* The Ask strip docks above the tabs rather than at the screen edge, so both
+     are reachable at once and neither covers the other. */
+  .sheet {
+    bottom: calc(56px + env(safe-area-inset-bottom));
+    height: min(78dvh, 620px);
+    border-radius: 18px 18px 0 0;
+  }
+  .sheet.open { transform: translateY(0); }
+  .drawer-handle { border-radius: 18px 18px 0 0; }
+  /* Expanded, it should cover the tabs the way a now-playing view does. */
+  .sheet.open { bottom: 0; height: min(88dvh, 720px); z-index: 46; }
+
+  /* The board has to clear BOTH bars, or the last card hides under them. */
+  .home,
+  .content:has(#main-area:not(:empty)) > .home {
+    padding-bottom: calc(128px + env(safe-area-inset-bottom));
+  }
+
+  /* The tabs replace the drawer as primary navigation. The sidebar stays in
+     the DOM for desktop and for the agent rows the tab panel drives, but a
+     hamburger next to a tab bar is two answers to the same question. */
+  .navtoggle { display: none; }
+  .topbar { padding-top: calc(10px + env(safe-area-inset-top)); }
+  .topbar .tb-brand { margin-left: 2px; }
+
+  /* Installed, there is no browser chrome to scroll away, so the top bar can
+     sit tight against the status bar. */
+  @media (display-mode: standalone) {
+    .topbar { padding-top: calc(6px + env(safe-area-inset-top)); }
+  }
+}
+
+/* ── Agents panel ──────────────────────────────────────────────────────────
+   A destination, not a drawer. Same rows the sidebar has, but reachable in one
+   thumb tap and described well enough to choose between. */
+.agentcards { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.agentcard {
+  width: 100%; display: flex; align-items: center; gap: 14px; text-align: left;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 15px 16px; cursor: pointer; font: inherit; color: var(--ink);
+}
+.agentcard:hover { border-color: #c9d3e6; }
+.agentcard:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.agentcard:active { transform: scale(.99); transition: transform .06s; }
+.agentcard-icon { font-size: 24px; flex: 0 0 auto; width: 30px; text-align: center; }
+.agentcard-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.agentcard-text b { font-size: 15px; font-weight: 600; }
+.agentcard-text span { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.agentcard-go { margin-left: auto; color: var(--muted); font-size: 20px; }
