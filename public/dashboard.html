@@ -280,12 +280,24 @@
       });
     }
 
+    var board = document.getElementById('home-board');
+    var head  = board.querySelector('.home-head');
+
+    // The DEHú card is the only one with somewhere to go: it summarises a list
+    // that exists. The others state a rule, and a card that looks clickable but
+    // is not is worse than one that plainly is not.
+    var DRILLABLE = { 'dehu-10-day': 'notifications' };
+
     function card(a) {
+      var drill = DRILLABLE[a.id];
+      var tag = drill ? 'button' : 'article';
       return ''
-        + '<article class="alert alert--' + esc(a.severity) + (a.grounded ? '' : ' alert--ungrounded') + '">'
+        + '<' + tag + ' class="alert alert--' + esc(a.severity) + (a.grounded ? '' : ' alert--ungrounded')
+        +   (drill ? ' alert--drill" data-drill="' + esc(drill) + '" type="button"' : '"') + '>'
         +   '<header class="alert-head">'
         +     '<span class="alert-dot" aria-hidden="true"></span>'
         +     '<h2 class="alert-title">' + esc(a.title) + '</h2>'
+        +     (drill ? '<span class="alert-go" aria-hidden="true">›</span>' : '')
         +   '</header>'
         +   '<p class="alert-headline">' + esc(a.headline) + '</p>'
         +   '<p class="alert-detail">' + esc(a.detail) + '</p>'
@@ -294,24 +306,108 @@
         +     '<a class="alert-src" href="' + esc(a.source.url) + '" target="_blank" rel="noopener noreferrer">'
         +       esc(a.source.label) + ' ↗</a>'
         +   '</footer>'
-        + '</article>';
+        + '</' + tag + '>';
     }
 
-    fetch('/api/alerts', { credentials: 'same-origin', cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (d) {
-        host.removeAttribute('aria-busy');
-        var list = (d && d.alerts) || [];
-        host.innerHTML = list.length
-          ? list.map(card).join('')
-          : '<div class="alerts-loading">No alerts to show.</div>';
-      })
-      .catch(function (e) {
-        host.removeAttribute('aria-busy');
-        // An empty screen is an invitation to act, and a failure says what to do.
-        host.innerHTML = '<div class="alerts-loading">Could not work out your dates ('
-          + esc(e.message) + '). Reload to try again.</div>';
-      });
+    function renderAlerts() {
+      head.hidden = false;
+      host.setAttribute('aria-busy', 'true');
+      host.className = 'alerts';
+      host.innerHTML = '<div class="alerts-loading">Working out your dates…</div>';
+      fetch('/api/alerts', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (d) {
+          host.removeAttribute('aria-busy');
+          var list = (d && d.alerts) || [];
+          host.innerHTML = list.length
+            ? list.map(card).join('')
+            : '<div class="alerts-loading">No alerts to show.</div>';
+        })
+        .catch(function (e) {
+          host.removeAttribute('aria-busy');
+          // An empty screen is an invitation to act, and a failure says what to do.
+          host.innerHTML = '<div class="alerts-loading">Could not work out your dates ('
+            + esc(e.message) + '). Reload to try again.</div>';
+        });
+    }
+
+    // ── Drill-in: the notifications behind the DEHú card ────────────────────
+    function clockLabel(n) {
+      if (n.expired) {
+        return { cls: 'served', text: n.daysLeft === 0 ? 'Clock ran out today'
+                 : 'Deemed served ' + Math.abs(n.daysLeft) + ' days ago' };
+      }
+      if (n.daysLeft === 0) return { cls: 'today', text: 'Last day to open' };
+      if (n.daysLeft === 1) return { cls: 'today', text: '1 day left' };
+      return { cls: n.daysLeft <= 3 ? 'today' : 'live', text: n.daysLeft + ' days left' };
+    }
+
+    function notifRow(n) {
+      var c = clockLabel(n);
+      return ''
+        + '<li class="notif notif--' + c.cls + '">'
+        +   '<div class="notif-clock"><span class="notif-clock-v">' + esc(c.text) + '</span>'
+        +     '<span class="notif-clock-d">served ' + esc(n.servedAt)
+        +       (n.clockSource === 'derived' ? ' · derived' : '') + '</span></div>'
+        +   '<div class="notif-body">'
+        +     '<p class="notif-subject">' + esc(n.subject) + '</p>'
+        +     '<p class="notif-meta">' + esc(n.emisor || n.source.toUpperCase())
+        +       ' · made available ' + esc(n.date) + '</p>'
+        +   '</div>'
+        + '</li>';
+    }
+
+    function renderNotifications() {
+      head.hidden = true;
+      host.className = 'drill';
+      host.innerHTML = '<div class="alerts-loading">Reading your notifications…</div>';
+      fetch('/api/notifications', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (d) {
+          var items = (d && d.items) || [];
+          var body;
+          if (items.length) {
+            body = '<ul class="notif-list">' + items.map(notifRow).join('') + '</ul>';
+          } else if (d.connected) {
+            body = '<div class="drill-empty"><p>Nothing pending.</p><p class="drill-empty-sub">'
+                 + 'Sede last checked DEHú on ' + esc(String(d.lastFetchAt || '').slice(0, 10) || 'an unknown date')
+                 + '.</p></div>';
+          } else {
+            // Not the same as "nothing waiting", and must never look like it.
+            body = '<div class="drill-empty"><p>Nobody is watching DEHú yet.</p>'
+                 + '<p class="drill-empty-sub">Connect it and Sede will list every notification here '
+                 + 'with the ten-day clock against it. Until then the clock still runs — it just runs '
+                 + 'where you cannot see it.</p>'
+                 + '<button class="btn" id="notif-connect">Connect DEHú</button></div>';
+          }
+          host.innerHTML = ''
+            + '<div class="drill-head">'
+            +   '<button class="drill-back" id="drill-back" type="button">‹ Alerts</button>'
+            +   '<h1>Official notifications</h1>'
+            +   '<p>Each one is deemed legally served ten calendar days after it is made '
+            +      'available, opened or not.</p>'
+            + '</div>' + body;
+        })
+        .catch(function (e) {
+          host.innerHTML = '<div class="drill-head"><button class="drill-back" id="drill-back" '
+            + 'type="button">‹ Alerts</button></div><div class="alerts-loading">Could not read your '
+            + 'notifications (' + esc(e.message) + ').</div>';
+        });
+    }
+
+    // One delegated listener covers cards rendered now and after a re-render.
+    board.addEventListener('click', function (e) {
+      if (e.target.closest('#drill-back')) { renderAlerts(); return; }
+      if (e.target.closest('#notif-connect')) {
+        var b = document.getElementById('btn-integrations');
+        if (b) b.click();
+        return;
+      }
+      var drill = e.target.closest('[data-drill]');
+      if (drill && drill.getAttribute('data-drill') === 'notifications') renderNotifications();
+    });
+
+    renderAlerts();
   })();
   </script>
 

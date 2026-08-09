@@ -2705,3 +2705,62 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
      would otherwise cover the last card. */
   .content:has(#main-area:not(:empty)) > .home { padding-bottom: 84px; }
 }
+
+/* ── Drillable card ────────────────────────────────────────────────────────
+   Only the notifications card goes anywhere, so only it gets the affordance.
+   A card that looks tappable and is not is worse than one that plainly isn't. */
+button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
+.alert--drill:hover { border-color: #c9d3e6; box-shadow: 0 6px 20px rgba(11,27,58,.07); }
+.alert--drill:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.alert-go { margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1; }
+
+/* ── Drill-in: official notifications ──────────────────────────────────────
+   The clock leads. Everything else on the row is identification — what it is
+   and who sent it — because the only decision this screen supports is which
+   one to open first, and that is decided entirely by how long is left. */
+.drill-head { margin-bottom: 18px; }
+.drill-back {
+  background: none; border: none; padding: 0 0 10px; cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--brand);
+}
+.drill-back:hover { text-decoration: underline; }
+.drill-head h1 { font-size: 26px; font-weight: 700; letter-spacing: -.4px; color: var(--ink); }
+.drill-head p { color: var(--muted); font-size: 14px; margin-top: 6px; max-width: 62ch; }
+
+.notif-list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.notif {
+  display: flex; gap: 16px; align-items: flex-start;
+  background: var(--card); border: 1px solid var(--line);
+  border-left: 3px solid var(--line); border-radius: var(--radius); padding: 15px 17px;
+}
+.notif-clock { flex: 0 0 132px; display: flex; flex-direction: column; gap: 2px; }
+.notif-clock-v { font-size: 15px; font-weight: 700; letter-spacing: -.2px; color: var(--ink); }
+.notif-clock-d { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.notif-body { min-width: 0; }
+.notif-subject { font-size: 14.5px; color: var(--ink); line-height: 1.45; }
+.notif-meta { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+
+.notif--live   { border-left-color: var(--ok); }
+.notif--today  { border-left-color: var(--down); }
+.notif--today  .notif-clock-v { color: var(--down); }
+/* Served is not an error — it is a fact, and the row stays legible because the
+   deadlines that followed it are the thing that still matters. */
+.notif--served { border-left-color: #c3ccdd; background: #fafbfe; }
+.notif--served .notif-clock-v { color: var(--muted); }
+
+.drill-empty {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 28px 22px; text-align: center; display: flex; flex-direction: column;
+  gap: 8px; align-items: center;
+}
+.drill-empty p { font-size: 16px; font-weight: 600; color: var(--ink); }
+.drill-empty-sub { font-size: 13.5px; font-weight: 400; color: var(--muted); max-width: 46ch; line-height: 1.55; }
+.drill-empty .btn { margin-top: 8px; }
+
+@media (max-width: 760px) {
+  /* Stacking keeps the subject on its own line — the clock is a label, not a
+     column, once there is no room for two. */
+  .notif { flex-direction: column; gap: 8px; }
+  .notif-clock { flex: 0 0 auto; flex-direction: row; align-items: baseline; gap: 8px; }
+  .drill-head h1 { font-size: 22px; }
+}

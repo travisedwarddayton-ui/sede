@@ -1556,6 +1556,42 @@ app.get('/api/alerts', requireAuthApi, async (req, res) => {
   }
 });
 
+/**
+ * The notifications behind the DEHú card, each with its 10-day clock.
+ *
+ * `connected` is reported separately from the list so the UI can tell the two
+ * empty states apart: "we looked and there is nothing" is a very different
+ * message from "nobody has looked", and showing an empty list for the second
+ * would be a lie of omission on the one card where the clock runs without you.
+ */
+app.get('/api/notifications', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) { res.status(401).json({ error: 'no tenant' }); return; }
+
+    const [{ listNotifications }, { getProfile }] = await Promise.all([
+      import('./core/ontology/reader.js'),
+      import('./core/profile/profile.js'),
+    ]);
+
+    const [items, profile] = await Promise.all([
+      listNotifications(user.tenantId).catch(() => []),
+      getProfile(user.tenantId).catch(() => null) as Promise<any>,
+    ]);
+
+    const dehu = profile?.sources?.dehu;
+    res.json({
+      connected:   !!dehu?.connected,
+      lastFetchAt: dehu?.lastFetchAt ?? null,
+      count:       items.length,
+      pending:     items.filter((n) => !n.expired && n.status !== 'read').length,
+      items,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message ?? err) });
+  }
+});
+
 app.post('/api/aeat/download', requireAuthApi, async (req, res) => {
   try {
     const user = (req.session as any).user as { tenantId?: string } | undefined;

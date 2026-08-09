@@ -51,6 +51,101 @@ export async function getUpcomingObligations(
   return rows.map((r) => r.o?.properties ?? r.o);
 }
 
+/**
+ * Every notification we hold for this tenant, newest first, with the legal
+ * clock attached.
+ *
+ * The clock is the point of the list. A notification sitting in DEHú is
+ * treated as served 10 CALENDAR days after it was made available whether or
+ * not anyone opened it, and the appeal and payment deadlines run from that
+ * date. So each row carries `daysLeft` and `servedAt` rather than making the
+ * reader do date arithmetic in their head.
+ *
+ * `deadline` is preferred when the portal supplied one (DEHú publishes its own
+ * "Caducidad"); otherwise it is derived as date + 10 days. Which one was used
+ * is reported in `clockSource`, because a derived date is a weaker claim than
+ * one the portal stated and the UI should not present them identically.
+ */
+export interface NotificationRow {
+  id:          string;
+  source:      string;
+  date:        string;            // YYYY-MM-DD, made available
+  subject:     string;
+  status:      string;
+  emisor?:     string;
+  servedAt:    string;            // YYYY-MM-DD the 10-day clock runs out
+  clockSource: 'portal' | 'derived';
+  daysLeft:    number;            // negative once already deemed served
+  expired:     boolean;
+}
+
+const NOTIFICATION_CLOCK_DAYS = 10;
+
+/**
+ * The ten-day clock for one notification, as a pure function.
+ *
+ * Split out from the graph read on purpose: this is the only part that can be
+ * wrong in a way that costs someone an appeal, and it is the only part that can
+ * be tested without inventing notifications in a real tenant's graph.
+ */
+export function notificationClock(
+  date: string | null | undefined,
+  portalDeadline: string | null | undefined,
+  now: Date,
+): { servedAt: string; clockSource: 'portal' | 'derived'; daysLeft: number } {
+  const day = (s: string) => s.slice(0, 10);
+  let servedAt = portalDeadline ? day(String(portalDeadline)) : '';
+  let clockSource: 'portal' | 'derived' = 'portal';
+
+  if (!servedAt && date) {
+    const d0 = new Date(day(String(date)) + 'T00:00:00Z');
+    d0.setUTCDate(d0.getUTCDate() + NOTIFICATION_CLOCK_DAYS);
+    servedAt = d0.toISOString().slice(0, 10);
+    clockSource = 'derived';
+  }
+  if (!servedAt) return { servedAt: '', clockSource: 'derived', daysLeft: 0 };
+
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return {
+    servedAt,
+    clockSource,
+    daysLeft: Math.round((Date.parse(servedAt + 'T00:00:00Z') - today) / 86_400_000),
+  };
+}
+
+export async function listNotifications(
+  tenantId: string,
+  now: Date = new Date(),
+): Promise<NotificationRow[]> {
+  const rows = await graphQuery<any>(
+    tenantId,
+    `MATCH (p:${LABELS.Person} { id: $id })-[:${EDGES.RECEIVED_NOTIFICATION}]->(n:${LABELS.Notification})
+     RETURN n ORDER BY n.date DESC LIMIT 200`,
+    { id: tenantId },
+  );
+
+  return rows
+    .map((r) => r.n?.properties ?? r.n)
+    .filter(Boolean)
+    .map((n: any): NotificationRow => {
+      const date = String(n.date ?? '').slice(0, 10);
+      const clock = notificationClock(date, n.deadline ?? null, now);
+      return {
+        id:      String(n.id ?? ''),
+        source:  String(n.source ?? 'dehu'),
+        date,
+        subject: String(n.subject ?? '(sin concepto)'),
+        status:  String(n.status ?? 'unread'),
+        emisor:  n.emisor ? String(n.emisor) : undefined,
+        servedAt:    clock.servedAt,
+        clockSource: clock.clockSource,
+        daysLeft:    clock.daysLeft,
+        expired:     String(n.status) === 'expired' || clock.daysLeft < 0,
+      };
+    })
+    .sort((a, b) => a.servedAt.localeCompare(b.servedAt));   // most urgent clock first
+}
+
 export async function getEntityCount(tenantId: string, label: string): Promise<number> {
   try {
     const rows = await graphQuery<any>(
