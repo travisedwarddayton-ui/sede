@@ -486,6 +486,20 @@
       { id: 'whatif',    icon: '⑂', title: 'Try a what-if',
         sub: 'Model a change to your tax structure before you commit to it.',
         say: 'I want to explore a what-if on my tax structure.' },
+      // Holded is the accounting side: invoices, expenses, IVA. The agent
+      // reads it through the MCP tools registered in
+      // src/mcp-servers/holded/server.ts — list_invoices, list_purchases,
+      // list_contacts, query_transactions, query_parties,
+      // find_similar_transactions — so the task asks a question those tools
+      // can actually answer rather than inventing a capability.
+      //
+      // `needs` marks it as gated on a connection. The row stays visible when
+      // Holded is not connected and routes to the connect flow instead, so the
+      // capability is discoverable before it is available.
+      { id: 'holded',    icon: '📘', title: 'See my invoices and expenses',
+        sub: 'Income, costs and IVA from Holded — what you billed, what you paid, and what it means for this quarter.',
+        needs: 'holded',
+        say: 'Pull my Holded data: invoices issued and purchases this quarter, and what they mean for my next Modelo 303.' },
       { id: 'permit',    icon: '⛨', title: 'Tell Sede my permit',
         sub: 'Your residence permit and expiry. No portal Sede can read carries these, so it has to come from you — once.',
         form: true },
@@ -1021,6 +1035,21 @@
         var task = TASKS.filter(function (t) { return t.id === pick.getAttribute('data-task'); })[0];
         if (!task) return;
         if (task.form) { renderPermitForm(); return; }
+        if (task.needs) {
+          // Ask the profile, do not guess. An unconnected source must route to
+          // the connect flow, and a connected one must not send the user
+          // through it again.
+          fetch('/api/profile', { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(function (prof) {
+              var on = ((prof.sources || {})[task.needs] || {}).connected;
+              if (on) { startTask(task); return; }
+              var ib = document.getElementById('btn-integrations');
+              if (ib) ib.click();
+            })
+            .catch(function () { startTask(task); });   // fail toward the answer
+          return;
+        }
         if (task.tab) {
           var tb = document.querySelector('.tab[data-tab="' + task.tab + '"]');
           if (tb) tb.click(); else renderNotifications();
