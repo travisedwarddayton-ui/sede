@@ -70,6 +70,35 @@ sudo docker compose build && sudo docker compose up -d
 Docker needs sudo on this box. Mongo / FalkorDB / Redis data lives in named
 volumes and survives `up -d` recreates.
 
+## Diagnosing "it authenticates then loops back"
+
+Run the routine before forming a theory. It walks the chain in the order the
+real client walks it and names the first broken link:
+
+```
+ops/diagnose-postauth.mjs                                  # stages 1-3, no cert needed
+SEDE_DIAG_PASSPHRASE=… ops/diagnose-postauth.mjs --p12 <path>   # full 10 stages
+ops/diagnose-postauth.mjs --base http://127.0.0.1:3201     # bypass the edge
+```
+
+Running it against the edge and again against `127.0.0.1:3201` is the fastest
+way to split proxy problems from application problems: if localhost passes and
+the edge fails at stage 2, the fault is the proxy-trust chain, not the app.
+
+The symptom "I log in and land back on the sign-in page" has **four** distinct
+causes that look identical in a browser, which is the whole reason this exists:
+
+| Stage | Cause | How it presents |
+|-------|-------|-----------------|
+| 2 | `trust proxy` misconfigured, cookie never issued | server logs a clean login, browser has no session |
+| 4 | a cert-login graph node errors | SSE stream carries the real reason, UI may swallow it |
+| 6 | `requireAuth` finds no `session.user` | a visible 302 to `/` |
+| 8 | `/api/me` 401s, and `apiFetch` does `location.href='/'` | **no 302 anywhere** — the invisible bounce |
+| 9 | `onboardingStatus !== 'active'` | authenticated, but the modal covers the dashboard |
+
+Stage 8 is the one that wastes time, because nothing in the network log looks
+like a redirect.
+
 ## Proxy trust — the cert-login redirect loop
 
 **Fixed 2026-08-09.** Symptom: certificate auth succeeded, then the browser
