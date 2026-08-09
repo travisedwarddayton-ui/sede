@@ -44,13 +44,13 @@ export interface AlertCard {
    *
    *   task    starts the conversation that does the work, pre-loaded
    *   link    the official page where the thing is actually done
-   *   connect wires the source Sede needs before it can help at all
+   *   fetch   goes and reads the source now, with the cert already in hand
    *
    * A card without an action is a card that has nothing to offer, so every one
    * of them carries one.
    */
   action?: {
-    kind:  'task' | 'link' | 'connect';
+    kind:  'task' | 'link' | 'fetch';
     label: string;
     /** kind:'link' — the official page. kind:'task' — the opening message. */
     href?: string;
@@ -201,12 +201,12 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
       title: 'Unopened official notifications',
       severity: !connected ? 'unknown' : pending > 0 ? 'urgent' : 'info',
       headline: !connected
-        ? 'Not connected'
+        ? 'Not read yet'
         : pending > 0
           ? `${pending} waiting`
           : 'Nothing waiting',
       detail: !connected
-        ? 'Connect DEHú so Sede can watch the ten-day clock for you. Until then nobody is watching it.'
+        ? 'Sede has not managed to read DEHú yet. It can try now with the certificate you signed in with.'
         : pending > 0
           ? 'Open these before day ten. After that the appeal and payment clocks are already running.'
           : 'Sede checked DEHú and found nothing pending.',
@@ -218,9 +218,12 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
         url: 'https://www.autonomosyemprendedor.es/articulo/pymes/agencia-tributaria-puede-embargar-autonomos-han-revisado-notificaciones-diez-dias/20260514181519053756.html',
       },
       grounded: connected,
-      action: connected
+      // Never "connect". The credential is the certificate they signed in
+      // with; asking them to connect something implies a step that does not
+      // exist and that Sede could have done itself.
+      action: pending > 0
         ? { kind: 'task', label: 'Open what is waiting', say: 'Show me my pending official notifications and which one runs out first.' }
-        : { kind: 'connect', label: 'Connect DEHú' },
+        : { kind: 'fetch', label: connected ? 'Check again' : 'Check now' },
     });
   }
 

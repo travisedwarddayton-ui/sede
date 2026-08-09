@@ -1638,6 +1638,23 @@ app.get('/api/notifications', requireAuthApi, async (req, res) => {
   }
 });
 
+/**
+ * Read DEHú now, with the certificate the user is already signed in with.
+ *
+ * There is no "connect" step: the credential is the cert, and Sede has it for
+ * as long as the session lasts. This is what the notifications screen calls.
+ */
+app.post('/api/notifications/refresh', requireAuthApi, async (req, res) => {
+  try {
+    const user = (req.session as any).user as { tenantId?: string } | undefined;
+    if (!user?.tenantId) { res.status(401).json({ error: 'no tenant' }); return; }
+    const { runDehuNotifications } = await import('./core/dehu/fetch.js');
+    res.json(await runDehuNotifications(user.tenantId));
+  } catch (err: any) {
+    res.status(500).json({ ok: false, summary: String(err?.message ?? err) });
+  }
+});
+
 app.post('/api/aeat/download', requireAuthApi, async (req, res) => {
   try {
     const user = (req.session as any).user as { tenantId?: string } | undefined;

@@ -2880,3 +2880,10 @@ button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
 .alert--ungrounded .alert-act { background: #fff; color: var(--brand); border-color: var(--line); }
 .alert--ungrounded .alert-act:hover { background: #eaf0ff; border-color: #c9d3e6; }
 @media (max-width: 760px) { .alert-act { width: 100%; min-height: 44px; } }
+
+/* A failed read must not look like an empty inbox. */
+.fetch-note {
+  background: #fdeaea; border: 1px solid #f5c2c2; color: #a11b1b;
+  border-radius: 12px; padding: 11px 14px; font-size: 13px; line-height: 1.5;
+  margin-bottom: 12px;
+}

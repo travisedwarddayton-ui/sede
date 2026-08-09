@@ -361,6 +361,39 @@
     var ALERTS = [];
 
 
+
+    /**
+     * Read DEHú now. There is no connect step — the certificate the user
+     * signed in with IS the credential, so the button does the work rather
+     * than sending them to a settings screen.
+     */
+    function runFetch(btn) {
+      var label = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Reading DEHú…'; }
+      return fetch('/api/notifications/refresh', { method: 'POST', credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (btn) { btn.disabled = false; btn.textContent = label; }
+          // Re-render whichever screen we are on so the result is visible.
+          if (host.className === 'drill') renderNotifications(); else renderAlerts();
+          if (!d.ok) {
+            var w = document.createElement('div');
+            w.className = 'fetch-note';
+            // Say what happened. "Nothing found" and "could not read it" are
+            // opposite claims and must never be shown as the same thing.
+            w.textContent = 'Could not read DEHú: ' + (d.summary || 'unknown error');
+            host.prepend(w);
+          }
+        })
+        .catch(function (e) {
+          if (btn) { btn.disabled = false; btn.textContent = label; }
+          var w = document.createElement('div');
+          w.className = 'fetch-note';
+          w.textContent = 'Could not reach Sede: ' + e.message;
+          host.prepend(w);
+        });
+    }
+
     function actionCtl(a) {
       var act = a.action;
       if (act.kind === 'link') {
@@ -537,11 +570,11 @@
                  + '.</p></div>';
           } else {
             // Not the same as "nothing waiting", and must never look like it.
-            body = '<div class="drill-empty"><p>Nobody is watching DEHú yet.</p>'
-                 + '<p class="drill-empty-sub">Connect it and Sede will list every notification here '
-                 + 'with the ten-day clock against it. Until then the clock still runs — it just runs '
-                 + 'where you cannot see it.</p>'
-                 + '<button class="btn" id="notif-connect">Connect DEHú</button></div>';
+            body = '<div class="drill-empty"><p>Sede has not read DEHú yet.</p>'
+                 + '<p class="drill-empty-sub">It can go and look now using the certificate you signed '
+                 + 'in with — there is nothing for you to connect. The ten-day clock is running either '
+                 + 'way; this is just whether you can see it.</p>'
+                 + '<button class="btn" id="notif-fetch">Check now</button></div>';
           }
           host.innerHTML = ''
             + '<div class="drill-head">'
@@ -561,19 +594,15 @@
     // One delegated listener covers cards rendered now and after a re-render.
     board.addEventListener('click', function (e) {
       if (e.target.closest('#drill-back')) { renderAlerts(); return; }
-      if (e.target.closest('#notif-connect')) {
-        var b = document.getElementById('btn-integrations');
-        if (b) b.click();
-        return;
-      }
+      var nf = e.target.closest('#notif-fetch');
+      if (nf) { runFetch(nf); return; }
       var act = e.target.closest('[data-act]');
       if (act) {
         e.stopPropagation();                    // the DEHú card is itself a button
         var al = ALERTS.filter(function (x) { return x.id === act.getAttribute('data-act'); })[0];
         if (!al || !al.action) return;
-        if (al.action.kind === 'connect') {
-          var ib = document.getElementById('btn-integrations');
-          if (ib) ib.click();
+        if (al.action.kind === 'fetch') {
+          runFetch(act);
         } else if (al.action.kind === 'task') {
           startTask({ say: al.action.say });
         }

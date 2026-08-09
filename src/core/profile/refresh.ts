@@ -67,11 +67,21 @@ export async function runFullProfileRefresh(tenantId: string): Promise<void> {
     }
   });
   await tryStep('dehu-download',      async () => {
-    if (process.env.SEDE_DEHU_DRIVER_ENABLED === 'true') {
-      results.push('dehu: enabled but driver not yet built');
-    } else {
-      results.push('dehu: skipped (driver disabled)');
+    // The driver WAS built — src/agents/dehu/login/graph.ts wraps the generic
+    // config-driven login graph and portals.ts already carries DEHú's Cl@ve
+    // click chain, its data endpoints and its notification parser. Nothing
+    // ever called it, so the product told the user to "connect DEHú" when it
+    // already held everything it needed: their certificate.
+    //
+    // Runs on every login because that is the only window where the cert
+    // exists at all (session-only, see cert-login/session-cert-store.ts).
+    if (process.env.SEDE_DEHU_DRIVER_ENABLED === 'false') {
+      results.push('dehu: skipped (explicitly disabled)');
+      return;
     }
+    const { runDehuNotifications } = await import('../dehu/fetch.js');
+    const r = await runDehuNotifications(tenantId);
+    results.push(`dehu: ${r.summary}`);
   });
   await tryStep('segsocial-download', async () => {
     if (process.env.SEDE_SEGSOCIAL_DRIVER_ENABLED === 'true') {
