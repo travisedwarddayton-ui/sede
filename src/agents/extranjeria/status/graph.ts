@@ -183,6 +183,97 @@ async function persist(s: S): Promise<U> {
   return {};
 }
 
+
+// ---------------------------------------------------------------------------
+// Expediente collection
+// ---------------------------------------------------------------------------
+
+/**
+ * Spanish extranjería expediente numbers, matched structurally rather than by
+ * example. The general shape is a province code, a year, and a sequence —
+ * commonly written with slashes or as one run of digits, sometimes with a
+ * letter block. Anchored on the WORD "expediente" (or NIE-file synonyms) so a
+ * stray long number elsewhere on a page is not mistaken for one.
+ *
+ * Deliberately not tuned to any one person's number, province or permit type:
+ * the same pattern has to work for an application filed in Madrid in 2019 and
+ * one filed in Girona last week.
+ */
+const EXPEDIENTE_RX =
+  /(?:expediente|n[ºo°]\.?\s*exp|num(?:ero)?\.?\s*de\s*exp\w*)[^A-Za-z0-9]{0,20}([0-9]{2,4}[\/-]?[0-9]{6,12}[A-Z]?)/gi;
+
+/** All distinct expediente numbers in a blob of text, order preserved. */
+export function extractExpedientes(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of String(text ?? '').matchAll(EXPEDIENTE_RX)) {
+    const n = m[1].replace(/[\s]/g, '');
+    if (!seen.has(n)) { seen.add(n); out.push(n); }
+  }
+  return out;
+}
+
+/** Words that mean a permit was GRANTED, not merely that a file exists. */
+const FAVOURABLE_RX = /resuelto\s+favorable|concedid|favorable/i;
+
+/**
+ * Collect expediente numbers from whatever this tenant actually has.
+ *
+ * Order is by where the number is most likely to be authoritative, not by
+ * convenience: a notification from the administration beats a number the user
+ * typed from memory. Any source may be absent — most tenants will have none of
+ * them on day one, and that is a gap, not an error.
+ */
+async function probe_expedientes(s: S): Promise<U> {
+  const claims: PermitClaim[] = [];
+  const gaps: string[] = [];
+
+  // 1. Notifications already in the graph, from ANY administration. An
+  //    extranjería resolution is the one artefact that carries both the
+  //    expediente number and the outcome.
+  let notifs: any[] = [];
+  try {
+    const { listNotifications } = await import('../../../core/ontology/reader.js');
+    notifs = await listNotifications(s.tenantId);
+  } catch { /* graph unavailable */ }
+
+  const fromNotifs = notifs.flatMap((n) => {
+    const text = `${n.subject ?? ''} ${n.emisor ?? ''}`;
+    return extractExpedientes(text).map((num) => ({ num, n }));
+  });
+
+  for (const { num, n } of fromNotifs) {
+    const favourable = FAVOURABLE_RX.test(String(n.subject ?? ''));
+    claims.push({
+      authority: favourable ? 'resolution' : 'inferred',
+      source: `notification from ${n.emisor || n.source}`,
+      number: num,
+      basis: favourable
+        ? `Favourable resolution notified ${n.date}`
+        : `Expediente ${num} referenced in a notification dated ${n.date}; outcome not stated`,
+    });
+  }
+  if (!notifs.length) {
+    gaps.push('No notifications on file to read an expediente number from — the portals that '
+      + 'carry them authenticate through Cl@ve, which needs the browser cert path.');
+  } else if (!fromNotifs.length) {
+    gaps.push(`${notifs.length} notification(s) read, none referencing an expediente number.`);
+  }
+
+  // 2. A number the user supplied. Lowest authority, highest availability.
+  const stated = s.profile?.identity?.permit?.expediente;
+  if (stated) {
+    claims.push({
+      authority: 'self-reported',
+      source: 'the user',
+      number: String(stated),
+      basis: 'Expediente number given by the user. Not verified against any register.',
+    });
+  }
+
+  return { claims, gaps };
+}
+
 // ---------------------------------------------------------------------------
 // Graph
 // ---------------------------------------------------------------------------
@@ -192,6 +283,7 @@ export function buildResidenceStatusGraph() {
     .addNode('load_profile', load_profile)
     .addNode('probe_self_reported', probe_self_reported)
     .addNode('probe_extranjeria', probe_extranjeria)
+    .addNode('probe_expedientes', probe_expedientes)
     .addNode('probe_tie', probe_tie)
     .addNode('probe_corroborating', probe_corroborating)
     .addNode('reconcile', reconcile)
@@ -202,7 +294,8 @@ export function buildResidenceStatusGraph() {
   // outcome — reconcile ranks, it does not take the first answer.
   g.addEdge('load_profile', 'probe_self_reported');
   g.addEdge('probe_self_reported', 'probe_extranjeria');
-  g.addEdge('probe_extranjeria', 'probe_tie');
+  g.addEdge('probe_extranjeria', 'probe_expedientes');
+  g.addEdge('probe_expedientes', 'probe_tie');
   g.addEdge('probe_tie', 'probe_corroborating');
   g.addEdge('probe_corroborating', 'reconcile');
   g.addEdge('reconcile', 'persist');

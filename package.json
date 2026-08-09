@@ -8,7 +8,7 @@
     "build": "tsc",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
-    "test": "node --import tsx --test tests/holded-units.test.mjs tests/holded-integration.test.mjs tests/calendar-contract.test.mjs tests/calendar-plan-graph.test.mjs tests/insights-contract.test.mjs tests/whatsapp-contract.test.mjs tests/email-dag-contract.test.mjs tests/email-clusters-contract.test.mjs tests/email-crosslinks-contract.test.mjs tests/email-ingest-pipeline.test.mjs tests/cert-login-units.test.mjs tests/passphrase-hint.test.mjs tests/session-cert-store.test.mjs tests/beckham-151.test.mjs tests/alerts-catalog.test.mjs tests/notification-clock.test.mjs tests/agent-grounding.test.mjs",
+    "test": "node --import tsx --test tests/holded-units.test.mjs tests/holded-integration.test.mjs tests/calendar-contract.test.mjs tests/calendar-plan-graph.test.mjs tests/insights-contract.test.mjs tests/whatsapp-contract.test.mjs tests/email-dag-contract.test.mjs tests/email-clusters-contract.test.mjs tests/email-crosslinks-contract.test.mjs tests/email-ingest-pipeline.test.mjs tests/cert-login-units.test.mjs tests/passphrase-hint.test.mjs tests/session-cert-store.test.mjs tests/beckham-151.test.mjs tests/alerts-catalog.test.mjs tests/notification-clock.test.mjs tests/agent-grounding.test.mjs tests/expediente-extract.test.mjs",
     "test:cert-login": "node --import tsx --test tests/cert-login-units.test.mjs tests/passphrase-hint.test.mjs tests/session-cert-store.test.mjs",
     "test:beckham-151": "node --import tsx --test tests/beckham-151.test.mjs",
     "test:holded-bridge": "node --import tsx --test tests/holded-bridge.test.mjs",
