@@ -1767,6 +1767,11 @@ app.get('/api/alerts', requireAuthApi, async (req, res) => {
           connected: !!dehuSrc?.connected,
           pending:   dehuSrc?.unreadCount ?? 0,
         },
+        segsocial: {
+          connected:            !!profile?.sources?.segsocial?.connected,
+          contributionBaseEur:  profile?.sources?.segsocial?.contributionBaseEur,
+          regime:               profile?.sources?.segsocial?.regime,
+        },
         aeat: {
           connected:           !!profile?.sources?.aeat?.connected,
           deudasClean:         profile?.sources?.aeat?.deudasClean,

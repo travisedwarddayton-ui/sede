@@ -84,8 +84,14 @@ export async function runFullProfileRefresh(tenantId: string): Promise<void> {
     results.push(`dehu: ${r.summary}`);
   });
   await tryStep('segsocial-download', async () => {
+    // Built 2026-08-09. Still behind the flag, and default-off, for the same
+    // reason the AEAT driver is: it drives a live government portal with the
+    // user's certificate and has not yet been validated against a real TGSS
+    // session. Flip it once one run has been watched end to end.
     if (process.env.SEDE_SEGSOCIAL_DRIVER_ENABLED === 'true') {
-      results.push('segsocial: enabled but driver not yet built');
+      const { runSegSocialRead } = await import('../segsocial/fetch.js');
+      const r = await runSegSocialRead(tenantId);
+      results.push(`segsocial: ${r.summary}`);
     } else {
       results.push('segsocial: skipped (driver disabled)');
     }

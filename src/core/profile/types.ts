@@ -130,8 +130,16 @@ export interface UserProfileSources {
   segsocial?: {
     connected:    boolean;
     lastFetchAt?: Date;
+    lastError?:   string;
     nuss?:        string;
     regime?:      string;
+    /**
+     * The base actually being paid on, in euros, as read from TGSS. ABSENT
+     * means not read — never 0. The whole point of the field is to answer
+     * "is my base right for what I earn", and a zero would answer it wrongly.
+     */
+    contributionBaseEur?:  number;
+    contributionBaseAsOf?: Date;
   };
   dgt?: {
     connected:    boolean;

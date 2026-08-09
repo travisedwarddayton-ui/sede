@@ -240,6 +240,16 @@ export interface AlertInputs {
    * `connected` is true — unread, the schema defaults would read as a clean
    * bill of health, which is the one thing this card must never invent.
    */
+  /**
+   * What TGSS says, once it has actually been read. `contributionBaseEur`
+   * absent means unread — never zero. A zero base would render as a factual
+   * claim about what this person pays.
+   */
+  segsocial?: {
+    connected:            boolean;
+    contributionBaseEur?: number;
+    regime?:              string;
+  };
   aeat?: {
     connected:            boolean;
     deudasClean?:         boolean;
@@ -523,8 +533,14 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
       dueInDays: left,
       live: withinHorizon(left),
       headline: `Window closes ${countdown(left)}`,
-      detail: `Ask by ${fmt(w.closes)} and the new base applies from ${w.effectiveLabel}. `
-            + 'Getting it wrong is not free: the year is settled against your real income afterwards.',
+      // The base is stated only when TGSS has actually been read. Unread, the
+      // card says what to do without pretending to know what is being paid —
+      // an invented base here is a number somebody would act on.
+      detail: (input.segsocial?.contributionBaseEur !== undefined
+          ? `You are on a base of €${input.segsocial.contributionBaseEur.toFixed(2)} a month. `
+          : '')
+        + `Ask by ${fmt(w.closes)} and the new base applies from ${w.effectiveLabel}. `
+        + 'Getting it wrong is not free: the year is settled against your real income afterwards.',
       rule: 'Contributions are based on real income. You may change your base up to 6 times a year, '
           + 'in windows closing at the end of February, April, June, August, October and December. '
           + 'In 2026 there are 15 brackets from €200 to €590 a month, and the MEI rises to 0.9%.',

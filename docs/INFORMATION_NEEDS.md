@@ -72,10 +72,16 @@ getting it wrong is settled against you later.
   rendimientos netos staying below the SMI, which has to be watched, not assumed.
 - Regional **cuota cero** bonificaciones exist in several CCAA.
 
-Coverage: the base-change window is a card. The cuota amount, the tramo, the
-regularización exposure and the tarifa plana clock are **NOT COVERED** — and
-cannot be until there is a TGSS read (`refresh.ts` still pushes "segsocial:
-enabled but driver not yet built").
+Coverage: the base-change window is a card, and the base itself now appears on
+it once TGSS has been read. The driver exists as of 2026-08-09
+(`src/core/segsocial/fetch.ts`) and is default-off behind
+`SEDE_SEGSOCIAL_DRIVER_ENABLED` until one run has been watched against a real
+session, exactly as the AEAT driver is gated.
+
+Still not covered: the tramo, the regularización exposure and the tarifa plana
+clock. Each needs the income side as well as the base, and the cotización report
+is a server-side PDF on that portal, so the base may not be in the captured HTML
+at all — the parser records that as not-found rather than as zero.
 
 Sources: [Wolters Kluwer cuotas 2026](https://www.wolterskluwer.com/es-es/expert-insights/cuotas-autonomos-2026),
 [TeamSystem cuota 2026](https://teamsystem.es/magazine/cuota-autonomos-2026/),
@@ -151,11 +157,11 @@ surface for nobody — fail-closed, and gap 9 below.
 | 1 | Alerts hardcoded six cards, ignoring the 14-modelo catalog | CLOSED — generated per persona from applicable modelos |
 | 2 | `Recurrence` could not express the 30 January exception | CLOSED — `dueDayByMonth` override; 303 and 130 close 30 Jan, 111/115/349 on the 20th |
 | 3 | 130 applied without the 70 %-retención exemption test | OPEN — the card now says so in its rule rather than asserting the obligation silently |
-| 4 | Cuota amount, tramo, regularización, tarifa plana clock | OPEN — blocked on the TGSS driver |
+| 4 | Cuota amount, tramo, regularización, tarifa plana clock | PARTIAL — TGSS driver built (`src/core/segsocial/fetch.ts`), default-off behind `SEDE_SEGSOCIAL_DRIVER_ENABLED` until one run is watched end to end. Base surfaces on the RETA card once read; tramo and regularización still need the income side |
 | 5 | Debts, aplazamientos, open expedientes have no card | CLOSED — one `aeat-standing` card, fail-closed on unread |
 | 6 | Pluriactividad refund right | OPEN |
 | 7 | Retención rate to apply on issued invoices | OPEN |
-| 8 | IT / cese de actividad | OPEN — blocked on TGSS |
+| 8 | IT / cese de actividad | OPEN — the TGSS read exists now, but neither is on the pages it captures |
 | 9 | Nothing infers `withholds-irpf` or `pays-business-rent` | OPEN — both are observable from Holded (payments carrying retención, rent expense lines) |
 
 Coverage after this pass: **filing deadlines are complete for any persona whose
