@@ -1738,6 +1738,9 @@ function relativeTime(iso) {
 }
 
 async function handleSend(text, hidden = false) {
+  // `hidden` means this is the agent's auto-brief, not a typed message. The
+  // server needs to know so it can put it in the instruction channel instead
+  // of the user channel — see the note in /api/chat.
   if (!text || sending) return;
   sending = true;
 
@@ -1775,6 +1778,7 @@ async function handleSend(text, hidden = false) {
       // would be redundant at best and conflicting at worst.
       body: JSON.stringify({
         message: text,
+        brief: hidden,   // instruction channel, not the user channel
         agentId: activeAgent.agentId,
       }),
     });
