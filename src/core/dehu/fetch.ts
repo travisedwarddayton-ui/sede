@@ -49,12 +49,48 @@ export async function runDehuNotifications(tenantId: string): Promise<DehuFetchR
   let summary = '';
   let ok = false;
 
+  // The tenant's own identifier — the only marker that cannot appear on a
+  // public page. Read before the run so the proof check below can use it.
+  let ownNif = '';
+  try {
+    const prof: any = await getProfile(tenantId);
+    ownNif = String(prof?.identity?.nif ?? '').toUpperCase();
+  } catch { /* proof check degrades to "unproven", which is the safe direction */ }
+
   try {
     const r = await runDehuLogin({ tenantId: tenantId as TenantId });
-    authenticated = r.authenticated;
-    notes = r.notes ?? [];
+
+    /**
+     * IDENTITY PROOF — do not trust generic landing markers alone.
+     *
+     * The portal config matches on words like "Notificaciones Pendientes" and
+     * "Cerrar sesión". Those can appear on a public page describing the
+     * service, and this run reported cert_ok where an identical earlier run
+     * reported cert_failed. On THIS card a false success is the worst possible
+     * output: it renders as "nothing waiting" against a ten-day legal clock
+     * that runs whether or not anyone is watching.
+     *
+     * So authentication additionally requires the tenant's OWN NIF to appear
+     * in what was captured. A public page cannot contain it. If it is absent
+     * the run is treated as unproven — never as "nothing pending".
+     */
+    const captured = (r.pages ?? [])
+      .map((pg: any) => `${pg.textContent ?? ''} ${pg.htmlExcerpt ?? ''}`)
+      .join(' ')
+      .toUpperCase();
+    const identityProven = !!ownNif && captured.includes(ownNif);
+
+    authenticated = r.authenticated && identityProven;
+    // Take the graph's notes FIRST, then append ours — assigning after the
+    // push silently discarded the explanation, which is the one line that
+    // tells a reader why a "successful" login was rejected.
+    notes = [...(r.notes ?? [])];
+    if (r.authenticated && !identityProven) {
+      notes.push('Landing markers matched but the captured pages never showed this user\'s NIF, '
+        + 'so the session is unproven. Treating as NOT read rather than reporting an empty inbox.');
+    }
     summary = r.summary ?? '';
-    ok = r.authenticated;
+    ok = authenticated;
     if (r.requiresClave) {
       notes.push('DEHú fell back to Cl@ve — the certificate was not accepted on the gateway.');
     }
