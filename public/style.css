@@ -2859,3 +2859,24 @@ button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
 .agentcard-text b { font-size: 15px; font-weight: 600; }
 .agentcard-text span { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 .agentcard-go { margin-left: auto; color: var(--muted); font-size: 20px; }
+
+/* ── Resolution action ─────────────────────────────────────────────────────
+   The card's reason for existing. It sits above the source link because the
+   next step matters more than the citation, and it is the only element on the
+   card with a filled background so there is never a question which thing to
+   tap. */
+.alert-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: auto; padding-top: 12px; }
+.alert-act {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid transparent;
+  background: var(--brand); color: #fff; font: inherit; font-size: 14px; font-weight: 600;
+  cursor: pointer; text-decoration: none;
+}
+.alert-act:hover { background: var(--brand-dark); }
+.alert-act:active { transform: scale(.98); transition: transform .06s; }
+.alert-act:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* On a card Sede cannot ground, the action is the ONLY thing that helps, but it
+   is a setup step rather than a resolution — so it reads as secondary. */
+.alert--ungrounded .alert-act { background: #fff; color: var(--brand); border-color: var(--line); }
+.alert--ungrounded .alert-act:hover { background: #eaf0ff; border-color: #c9d3e6; }
+@media (max-width: 760px) { .alert-act { width: 100%; min-height: 44px; } }

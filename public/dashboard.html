@@ -159,7 +159,7 @@
             <circle cx="12" cy="12" r="3.2"/>
             <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>
           </svg>
-          <span>Agents</span>
+          <span>Tasks</span>
         </button>
       </nav>
     </div>
@@ -358,6 +358,18 @@
     // that exists. The others state a rule, and a card that looks clickable but
     // is not is worse than one that plainly is not.
     var DRILLABLE = { 'dehu-10-day': 'notifications' };
+    var ALERTS = [];
+
+
+    function actionCtl(a) {
+      var act = a.action;
+      if (act.kind === 'link') {
+        return '<a class="alert-act" href="' + esc(act.href) + '" target="_blank" rel="noopener noreferrer">'
+             + esc(act.label) + ' ↗</a>';
+      }
+      return '<button class="alert-act" type="button" data-act="' + esc(a.id) + '">'
+           + esc(act.label) + '</button>';
+    }
 
     function card(a) {
       var drill = DRILLABLE[a.id];
@@ -374,6 +386,7 @@
         +   '<p class="alert-detail">' + esc(a.detail) + '</p>'
         +   '<p class="alert-rule">' + esc(a.rule) + '</p>'
         +   '<footer class="alert-foot">'
+        +     (a.action ? actionCtl(a) : '')
         +     '<a class="alert-src" href="' + esc(a.source.url) + '" target="_blank" rel="noopener noreferrer">'
         +       esc(a.source.label) + ' ↗</a>'
         +   '</footer>'
@@ -390,6 +403,7 @@
         .then(function (d) {
           host.removeAttribute('aria-busy');
           var list = (d && d.alerts) || [];
+          ALERTS = list;
           host.innerHTML = list.length
             ? list.map(card).join('')
             : '<div class="alerts-loading">No alerts to show.</div>';
@@ -403,32 +417,81 @@
     }
 
 
+    /**
+     * Tasks, not agents. Nobody opens this to talk to "Sede" or "Command" —
+     * they open it to get something finished. Each row is a thing you can
+     * complete; the agent behind it is an implementation detail and is not
+     * named.
+     *
+     * Every task maps to a tool the Sede agent genuinely routes to, so nothing
+     * here promises a capability that does not exist. `needs` marks the ones
+     * that depend on a source nobody has connected yet — those stay visible but
+     * say what they are waiting on rather than failing after the tap.
+     */
+    var TASKS = [
+      { id: 'status',    icon: '◎', title: 'See where I stand',
+        sub: 'Regime, deadlines, debts and notifications in one snapshot.',
+        say: 'Where do I stand right now?' },
+      { id: 'deadlines', icon: '◷', title: "Find out what's due next",
+        sub: 'Upcoming filings ranked by how soon they bite.',
+        say: 'What are my next deadlines?' },
+      { id: 'rule',      icon: '§', title: 'Look up a rule',
+        sub: 'Answered from the Spanish tax corpus, with citations — never from memory.',
+        say: 'I have a question about a Spanish tax rule: ' },
+      { id: 'whatif',    icon: '⑂', title: 'Try a what-if',
+        sub: 'Model a change to your tax structure before you commit to it.',
+        say: 'I want to explore a what-if on my tax structure.' },
+      { id: 'notices',   icon: '✉', title: 'Check official notifications',
+        sub: 'The ten-day clock on anything waiting in DEHú.',
+        tab: 'notifications', needs: 'dehu' },
+    ];
+
     function renderAgents() {
       head.hidden = true;
       host.className = 'drill';
-      host.innerHTML = '<div class="alerts-loading">Loading agents…</div>';
-      fetch('/api/agents', { credentials: 'same-origin', cache: 'no-store' })
-        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        .then(function (d) {
-          var list = Array.isArray(d) ? d : (d.agents || []);
-          host.innerHTML = ''
-            + '<div class="drill-head"><h1>Agents</h1>'
-            +   '<p>Pick one and it opens in the panel at the bottom, so you keep this screen.</p></div>'
-            + (list.length
-                ? '<ul class="agentcards">' + list.map(function (a) {
-                    return '<li><button class="agentcard" data-agent="' + esc(a.agentId) + '" type="button">'
-                      +      '<span class="agentcard-icon">' + esc(a.icon || '•') + '</span>'
-                      +      '<span class="agentcard-text"><b>' + esc(a.name || a.agentId) + '</b>'
-                      +        '<span>' + esc(a.hint || '') + '</span></span>'
-                      +      '<span class="agentcard-go" aria-hidden="true">›</span>'
-                      +    '</button></li>';
-                  }).join('') + '</ul>'
-                : '<div class="drill-empty"><p>No agents yet.</p><p class="drill-empty-sub">'
-                  + 'They appear once your certificate is read and sources are connected.</p></div>');
-        })
-        .catch(function (e) {
-          host.innerHTML = '<div class="alerts-loading">Could not load agents (' + esc(e.message) + ').</div>';
-        });
+      host.innerHTML = ''
+        + '<div class="drill-head"><h1>Tasks</h1>'
+        +   '<p>Pick what you want to get done. It opens in the panel at the bottom, '
+        +      'so you keep this screen.</p></div>'
+        + '<ul class="agentcards">' + TASKS.map(function (t) {
+            return '<li><button class="agentcard" data-task="' + esc(t.id) + '" type="button">'
+              +      '<span class="agentcard-icon">' + esc(t.icon) + '</span>'
+              +      '<span class="agentcard-text"><b>' + esc(t.title) + '</b>'
+              +        '<span>' + esc(t.sub) + '</span></span>'
+              +      '<span class="agentcard-go" aria-hidden="true">›</span>'
+              +    '</button></li>';
+          }).join('') + '</ul>';
+    }
+
+    /**
+     * Completing a task means the conversation is already underway when the
+     * panel opens — not an empty box the user has to restate their intent
+     * into. Loads the agent if needed, then puts the opening message in the
+     * composer and sends it.
+     */
+    function startTask(task) {
+      var compose = function () {
+        var box = document.getElementById('chat-input');
+        var send = document.getElementById('btn-send');
+        if (!box) return false;
+        box.value = task.say;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        box.focus();
+        // A task that ends in a colon is asking the user to finish the
+        // sentence, so it is prefilled and left for them rather than sent.
+        if (send && !/[:：]\s*$/.test(task.say)) setTimeout(function () { send.click(); }, 60);
+        return true;
+      };
+      if (compose()) return;
+      var row = document.querySelector('.agent-item[data-id="sede"]') ||
+                document.querySelector('.agent-item');
+      if (!row) return;
+      row.click();
+      // The view is rendered by app.js; wait for the composer to exist.
+      var tries = 0;
+      var t = setInterval(function () {
+        if (compose() || ++tries > 40) clearInterval(t);
+      }, 100);
     }
 
     // ── Drill-in: the notifications behind the DEHú card ────────────────────
@@ -503,11 +566,29 @@
         if (b) b.click();
         return;
       }
-      var pick = e.target.closest('[data-agent]');
+      var act = e.target.closest('[data-act]');
+      if (act) {
+        e.stopPropagation();                    // the DEHú card is itself a button
+        var al = ALERTS.filter(function (x) { return x.id === act.getAttribute('data-act'); })[0];
+        if (!al || !al.action) return;
+        if (al.action.kind === 'connect') {
+          var ib = document.getElementById('btn-integrations');
+          if (ib) ib.click();
+        } else if (al.action.kind === 'task') {
+          startTask({ say: al.action.say });
+        }
+        return;
+      }
+      var pick = e.target.closest('[data-task]');
       if (pick) {
-        // Drive the row app.js created rather than reimplementing its render.
-        var row = document.querySelector('.agent-item[data-id="' + pick.getAttribute('data-agent') + '"]');
-        if (row) row.click();
+        var task = TASKS.filter(function (t) { return t.id === pick.getAttribute('data-task'); })[0];
+        if (!task) return;
+        if (task.tab) {
+          var tb = document.querySelector('.tab[data-tab="' + task.tab + '"]');
+          if (tb) tb.click(); else renderNotifications();
+        } else {
+          startTask(task);
+        }
         return;
       }
       var drill = e.target.closest('[data-drill]');

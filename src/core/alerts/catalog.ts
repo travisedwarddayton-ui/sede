@@ -37,8 +37,25 @@ export interface AlertCard {
   source:    AlertSource;
   /** False when Sede lacks the data to compute this tenant's position. */
   grounded:  boolean;
-  /** Present when there is somewhere useful to go. */
-  action?:   { label: string; href: string };
+  /**
+   * How this gets RESOLVED. The value of this screen is not that it tells you
+   * about a deadline — anyone can buy a calendar. It is that the next step is
+   * one tap away and already framed.
+   *
+   *   task    starts the conversation that does the work, pre-loaded
+   *   link    the official page where the thing is actually done
+   *   connect wires the source Sede needs before it can help at all
+   *
+   * A card without an action is a card that has nothing to offer, so every one
+   * of them carries one.
+   */
+  action?: {
+    kind:  'task' | 'link' | 'connect';
+    label: string;
+    /** kind:'link' — the official page. kind:'task' — the opening message. */
+    href?: string;
+    say?:  string;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -201,7 +218,9 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
         url: 'https://www.autonomosyemprendedor.es/articulo/pymes/agencia-tributaria-puede-embargar-autonomos-han-revisado-notificaciones-diez-dias/20260514181519053756.html',
       },
       grounded: connected,
-      action: { label: connected ? 'Open DEHú' : 'Connect DEHú', href: '#integrations' },
+      action: connected
+        ? { kind: 'task', label: 'Open what is waiting', say: 'Show me my pending official notifications and which one runs out first.' }
+        : { kind: 'connect', label: 'Connect DEHú' },
     });
   }
 
@@ -232,6 +251,11 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
           url: 'https://www.sede.fnmt.gob.es/preguntas-frecuentes/certificado-de-persona-fisica/-/asset_publisher/eIal9z2VE0Kb/content/1158-cuando-he-de-renovar-mi-certificado-',
         },
         grounded: true,
+        action: left < 0 || inRenewalWindow
+          ? { kind: 'link', label: left < 0 ? 'Request a new certificate' : 'Renew it now',
+              href: 'https://www.sede.fnmt.gob.es/certificados/persona-fisica/renovar' }
+          : { kind: 'task', label: 'Remind me what renewal needs',
+              say: 'What do I need to renew my FNMT certificate, and when exactly can I start?' },
       });
     } else {
       cards.push({
@@ -272,7 +296,8 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
         url: 'https://cuentica.com/asesoria/calendario-fiscal-2026-autonomos-empresas/',
       },
       grounded: true,
-      action: { label: 'Open the tax calendar', href: '#agent:sede' },
+      action: { kind: 'task', label: 'Start this filing',
+                say: 'Help me prepare my Modelo 303 and Modelo 130 for the current quarter. Start with what you already know and tell me what is missing.' },
     });
   }
 
@@ -295,6 +320,8 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
         url: 'https://www.infoautonomos.com/seguridad-social/bases-y-tipos-de-cotizacion-en-el-regimen-de-autonomos/',
       },
       grounded: true,
+      action: { kind: 'task', label: 'Check if my base is wrong',
+                say: 'Is my social security base right for what I actually earn, and what would changing it cost or save me?' },
     });
   }
 
@@ -324,6 +351,8 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
         url: 'https://www.infoautonomos.com/fiscalidad/declaracion-renta-autonomos/',
       },
       grounded: true,
+      action: { kind: 'task', label: done ? 'Get ready for the next one' : 'Start my return',
+                say: 'Walk me through my Renta: what you already hold, what is still missing, and what I need to gather.' },
     });
   }
 
@@ -348,6 +377,8 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
         url: 'https://web.icam.es/se-retrasa-al-2027-la-entrada-en-vigor-de-verifactu-la-nueva-normativa-de-facturacion-electronica/',
       },
       grounded: true,
+      action: { kind: 'task', label: 'Check if I am affected',
+                say: 'Does VeriFactu apply to how I invoice, and what would I have to change before it starts?' },
     });
   }
 
