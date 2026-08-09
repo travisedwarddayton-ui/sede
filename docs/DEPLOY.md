@@ -86,15 +86,39 @@ every subsequent request anonymous, `requireAuth` redirects to `/`.
 
 Fix, both halves required:
 
-- `app.set('trust proxy', 'loopback')` in `src/server.ts`, before the session
-  middleware. `'loopback'` rather than `true` or a hop count, so only 127.0.0.1
-  and ::1 may supply `X-Forwarded-*`.
+- `app.set('trust proxy', ['loopback', 'uniquelocal'])` in `src/server.ts`,
+  before the session middleware.
 - `"127.0.0.1:3201:3200"` in `docker-compose.yml`, so nothing on the LAN can
   reach the origin directly and forge those headers. Same posture as
   `bri.realtimedata.ai`.
 
+⚠️ **`'loopback'` on its own is not enough, and looks like it should be.** The
+app runs in a container, and Docker's userland proxy rewrites the source address
+when publishing on a loopback host address. Measured on this box:
+
+```
+# /proc/net/tcp6 inside sede-sede-1, inbound on :3200
+local 172.30.0.6:3200   peer 172.30.0.1:53750   ESTABLISHED
+```
+
+The peer is the `sede_default` bridge gateway, never `127.0.0.1`, so `'loopback'`
+declines to trust the headers and the redirect loop survives. `'uniquelocal'`
+adds the RFC1918 ranges, which keeps working if the compose network is recreated
+with a different subnet. Deliberately not `true` — a public peer still gets no
+say over `X-Forwarded-*`.
+
 Do not "fix" this by setting `COOKIE_SECURE=false`. That drops the `Secure`
 flag on a session cookie that authenticates a Spanish digital certificate.
+
+Regression check, runnable any time without a certificate — `POST /auth/cert`
+stamps and saves the session before it validates the upload, so a bodyless POST
+exercises the whole cookie path and then fails cleanly on `no-file`:
+
+```
+curl -si -X POST https://sede.realtimedata.ai/auth/cert | grep -i '^set-cookie'
+# expect: connect.sid=…; Path=/; Expires=…; HttpOnly; Secure
+# nothing back  =>  the proxy-trust chain is broken again
+```
 
 ## Runtime configuration
 

@@ -154,10 +154,20 @@ const app = express();
 // just never receives it, so every post-login request is anonymous and bounces
 // back to the sign-in page. That is the cert-login redirect loop.
 //
-// 'loopback' (not `true`, not a hop count) is the tight setting: only 127.0.0.1
-// and ::1 may supply X-Forwarded-* headers. Paired with binding the published
-// port to 127.0.0.1 in docker-compose.yml, nothing off-box can spoof them.
-app.set('trust proxy', 'loopback');
+// ⚠️ 'loopback' alone is NOT enough here, and looks like it should be. This
+// process runs in a container, and Docker's userland proxy rewrites the source
+// address when publishing a port on a loopback host address — measured on this
+// box, the container sees the peer as 172.30.0.1 (the sede_default bridge
+// gateway), never 127.0.0.1. So 'loopback' silently declines to trust the
+// forwarded headers and the bug survives.
+//
+// 'uniquelocal' adds the RFC1918 ranges, which covers whatever subnet Docker
+// assigns the compose network — including after a `docker network` recreate
+// renumbers it. Deliberately NOT `true`: a public-internet peer still gets no
+// say over X-Forwarded-*. Combined with publishing on 127.0.0.1:3201 (see
+// docker-compose.yml), the only party that can reach the origin at all is
+// cloudflared on this host.
+app.set('trust proxy', ['loopback', 'uniquelocal']);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
