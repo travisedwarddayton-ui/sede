@@ -500,7 +500,7 @@ async function persist_to_graph(s: S): Promise<U> {
  * typed, and completely useless — so `typeof x === 'string'` was letting it
  * through into the profile and the dashboard.
  */
-function pickText(v: unknown): string | undefined {
+export function pickText(v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined;
   const t = v.replace(/&nbsp;|&#160;|\u00a0/gi, ' ').replace(/\s+/g, ' ').trim();
   return t.length ? t : undefined;
@@ -517,7 +517,7 @@ function pickText(v: unknown): string | undefined {
  * Beckham is asserted only from a filed Modelo 151, never inferred: the
  * election is a filing, not a heuristic.
  */
-function composeRegime(censo: any, filings: any): string | undefined {
+export function composeRegime(censo: any, filings: any): string | undefined {
   if (filings?.has151) return 'Beckham (Modelo 151)';
   const irpf = typeof censo?.regimenIrpf === 'string' ? censo.regimenIrpf.trim() : '';
   const iva  = typeof censo?.regimenIva  === 'string' ? censo.regimenIva.trim()  : '';
