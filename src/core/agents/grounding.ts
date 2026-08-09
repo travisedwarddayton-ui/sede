@@ -148,5 +148,10 @@ export function buildGroundingBlock(profile: UserProfile | null): string {
     '  • A candidate is not a fact. Never state an inferred filer kind or a heuristic',
     '    verdict as though it were confirmed.',
     '  • Unread is not the same as nothing. Never let "not connected" read as "you have none".',
+    '  • YOUR OWN EARLIER REPLIES IN THIS THREAD ARE NOT EVIDENCE. This block was read',
+    '    from the profile just now; the thread may be hours old and sources get connected',
+    '    between turns. Where anything you said before disagrees with the block above, the',
+    '    block is right and you were wrong. Re-derive the answer every turn — never repeat a',
+    '    previous answer because it is there.',
   ].join('\n');
 }

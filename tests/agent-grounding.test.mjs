@@ -164,3 +164,13 @@ describe('grounding — never blames the user for our gap', () => {
     assert.match(b, /connect AEAT/i);
   });
 });
+
+describe('grounding — history is not evidence', () => {
+  test('every block tells the agent its own past replies are not a source', () => {
+    for (const [name, p] of Object.entries(PERSONAS)) {
+      const b = buildGroundingBlock(p);
+      assert.match(b, /EARLIER REPLIES IN THIS THREAD ARE NOT EVIDENCE/, name);
+      assert.match(b, /block is right and you were wrong/, name);
+    }
+  });
+});
