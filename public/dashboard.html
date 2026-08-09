@@ -213,10 +213,37 @@
       document.body.style.overflow = (v && mobile()) ? 'hidden' : '';
     }
 
+    /**
+     * The strip is visible from the home screen, before any agent has been
+     * loaded. Tapping it there has to actually start the conversation, so it
+     * opens the default agent by clicking its sidebar row — app.js owns that
+     * render path and driving it is far safer than reimplementing it here.
+     * The MutationObserver below then opens the sheet when the view appears.
+     *
+     * Returns true when it kicked off a load, so the caller does not also try
+     * to expand an empty sheet.
+     */
+    function ensureAgentLoaded() {
+      if (area.children.length) return false;
+      var items = Array.prototype.slice.call(document.querySelectorAll('.agent-item'));
+      if (!items.length) return false;
+      var preferred = items.filter(function (el) {
+        return /\bsede\b/i.test(el.textContent || '');
+      })[0] || items[0];
+      handle.setAttribute('aria-busy', 'true');
+      preferred.click();
+      return true;
+    }
+
+    function toggle() {
+      if (!open && ensureAgentLoaded()) return;   // loading; the observer opens it
+      setOpen(!open);
+    }
+
     backdrop.addEventListener('click', function () { setOpen(false); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && open) setOpen(false); });
     handle.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
     });
 
     // Opening an agent is an explicit "I want to talk to this" — so the sheet
@@ -226,6 +253,7 @@
     new MutationObserver(function () {
       var active = document.querySelector('.agent-item.active .agent-name, .agent-child.active .agent-name');
       if (label) label.textContent = active ? ('Ask ' + active.textContent.trim()) : 'Ask Sede';
+      handle.removeAttribute('aria-busy');
       if (mobile() && area.children.length) setOpen(true);
     }).observe(area, { childList: true });
 
@@ -251,10 +279,12 @@
       dragging = false;
       sheet.classList.remove('dragging');
       try { handle.releasePointerCapture(e.pointerId); } catch (_) {}
-      if (!moved) { setOpen(!open); return; }        // a tap toggles
+      if (!moved) { toggle(); return; }              // a tap toggles, loading first if empty
       var dy = e.clientY - sy, dt = Math.max(1, e.timeStamp - st), v = dy / dt;
-      if (Math.abs(v) > 0.35) setOpen(v < 0);        // a flick wins over position
-      else setOpen((startOff + dy) < closedOff() / 2);
+      var wantOpen = Math.abs(v) > 0.35 ? (v < 0)    // a flick wins over position
+                                        : ((startOff + dy) < closedOff() / 2);
+      if (wantOpen && ensureAgentLoaded()) { sheet.style.transform = ''; return; }
+      setOpen(wantOpen);
     }
     handle.addEventListener('pointerup', release);
     handle.addEventListener('pointercancel', release);

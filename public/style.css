@@ -2648,8 +2648,9 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
    the node that gets overwritten. */
 .sheet { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
-/* No agent open = no sheet. :empty is exact here because app.js always writes
-   markup, never whitespace, so the node is genuinely empty until it isn't. */
+/* On a WIDE screen, no agent open = no sheet; the board owns the page. :empty
+   is exact here because app.js always writes markup, never whitespace, so the
+   node is genuinely empty until it isn't. The phone overrides this below. */
 .sheet:has(#main-area:empty) { display: none; }
 /* On a wide screen the board and an open agent are alternatives, not layers. */
 .content:has(#main-area:not(:empty)) > .home { display: none; }
@@ -2665,6 +2666,12 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
 @media (max-width: 760px) {
   /* The board keeps the screen; the sheet sits over it. */
   .content:has(#main-area:not(:empty)) > .home { display: block; }
+
+  /* The strip is ALWAYS there on a phone, including before any agent has been
+     opened. Hiding it until one is chosen leaves the home screen with no
+     visible way to start a conversation, which defeats the point of a peek
+     strip — the affordance IS the feature. Tapping it loads the agent. */
+  .sheet:has(#main-area:empty) { display: flex; }
 
   .sheet {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; min-width: 0;
