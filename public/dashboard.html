@@ -365,7 +365,7 @@
     // The DEHú card is the only one with somewhere to go: it summarises a list
     // that exists. The others state a rule, and a card that looks clickable but
     // is not is worse than one that plainly is not.
-    var DRILLABLE = { 'dehu-10-day': 'notifications' };
+    var DRILLABLE = { 'dehu-10-day': 'notifications', 'quarterly-303-130': 'quarterly' };
     var ALERTS = [];
 
 
@@ -462,6 +462,62 @@
     }
 
 
+
+    /**
+     * The quarterly filing, opened.
+     *
+     * Built from the Calendario LangGraph (/api/aeat/calendar), which decides
+     * applicability from the tenant's own filer kinds rather than listing every
+     * Spanish modelo at everyone. Each entry carries what AEAT wants gathered
+     * and what being late costs — both from the catalog, not written here.
+     *
+     * If the graph returns nothing applicable, that is stated as unknown-yet
+     * rather than as "you have no filings", because with no regime read those
+     * are different claims.
+     */
+    function renderQuarterly() {
+      head.hidden = true;
+      host.className = 'drill';
+      host.innerHTML = '<div class="alerts-loading">Working out which filings apply to you…</div>';
+      fetch('/api/aeat/calendar', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (d) {
+          var items = (d && (d.items || d.applicable || d.modelos)) || [];
+          host.innerHTML = ''
+            + '<div class="drill-head">'
+            +   '<button class="drill-back" id="drill-back" type="button">‹ Alerts</button>'
+            +   '<h1>Quarterly filing</h1>'
+            +   '<p>Modelo 303 covers IVA, Modelo 130 the IRPF payment on account. '
+            +      'Windows close on the 20th of April, July and October — and on 30 January '
+            +      'for the fourth quarter.</p>'
+            + '</div>'
+            + (items.length
+                ? '<ul class="agentcards">' + items.map(function (m) {
+                    var code = m.code || m.modelo || '';
+                    var due  = m.nextDue || m.dueDate || '';
+                    return '<li><div class="agentcard" style="cursor:default">'
+                      +      '<span class="agentcard-icon">' + esc(code) + '</span>'
+                      +      '<span class="agentcard-text"><b>' + esc(m.title || ('Modelo ' + code)) + '</b>'
+                      +        '<span>' + esc(due ? ('Due ' + due) : (m.recurrenceLabel || '')) + '</span></span>'
+                      +    '</div></li>';
+                  }).join('') + '</ul>'
+                : '<div class="drill-empty"><p>Not worked out yet.</p>'
+                  + '<p class="drill-empty-sub">Which modelos apply depends on your regime, and '
+                  + 'AEAT has not returned one. That is different from having no filings to make.</p></div>')
+            + '<section class="pcard"><h2>If you file late</h2>'
+            +   '<p class="drill-empty-sub" style="text-align:left">Filing late of your own accord costs '
+            +     'a 1% surcharge plus 1% for each further month, up to 12 months. If the Agencia asks '
+            +     'first, the penalty is 50–150% instead. Direct debit closes five days before the '
+            +     'filing deadline.</p>'
+            + '</section>';
+        })
+        .catch(function (e) {
+          host.innerHTML = '<div class="drill-head"><button class="drill-back" id="drill-back" '
+            + 'type="button">‹ Alerts</button></div><div class="alerts-loading">Could not work out '
+            + 'your filings (' + esc(e.message) + ').</div>';
+        });
+    }
+
     /**
      * Tasks, not agents. Nobody opens this to talk to "Sede" or "Command" —
      * they open it to get something finished. Each row is a thing you can
@@ -496,8 +552,8 @@
       // `needs` marks it as gated on a connection. The row stays visible when
       // Holded is not connected and routes to the connect flow instead, so the
       // capability is discoverable before it is available.
-      { id: 'holded',    icon: '📘', title: 'See my invoices and expenses',
-        sub: 'Income, costs and IVA from Holded — what you billed, what you paid, and what it means for this quarter.',
+      { id: 'holded',    icon: '🔌', title: 'Integrations',
+        sub: 'Connect Holded and your other sources. Invoices, expenses and IVA flow in from there.',
         needs: 'holded',
         say: 'Pull my Holded data: invoices issued and purchases this quarter, and what they mean for my next Modelo 303.' },
       { id: 'permit',    icon: '⛨', title: 'Tell Sede my permit',
@@ -1102,6 +1158,7 @@
         return;
       }
       var drill = e.target.closest('[data-drill]');
+      if (drill && drill.getAttribute('data-drill') === 'quarterly') { renderQuarterly(); return; }
       if (drill && drill.getAttribute('data-drill') === 'notifications') {
         var tab = document.querySelector('.tab[data-tab="notifications"]');
         if (tab && getComputedStyle(document.getElementById('tabbar')).display !== 'none') tab.click();

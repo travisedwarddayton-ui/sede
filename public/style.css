@@ -3036,3 +3036,26 @@ details.alert-rule > p { font-size: 12.5px; color: var(--muted); line-height: 1.
 .notif-go { margin-left: auto; color: var(--muted); font-size: 20px; align-self: center; }
 .notif-body-text { font-size: 14px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; }
 @media (max-width: 760px) { .notif-go { display: none; } }
+
+/* ── Integrations on a phone ───────────────────────────────────────────────
+   The grid was two columns on a 390px screen, so every card became a narrow
+   column and the descriptions wrapped to one word per line. One column, and
+   the icon sits beside the title instead of stealing width from it. */
+@media (max-width: 760px) {
+  .integration-grid { grid-template-columns: 1fr !important; gap: 10px; }
+  .integration-card { min-height: 0; }
+  .integration-card-main { display: flex; align-items: flex-start; gap: 12px; }
+  .integration-icon { flex: 0 0 auto; }
+  .integration-desc { font-size: 13.5px; line-height: 1.5; }
+
+  /* The confirm row overflowed its card: prompt and two buttons side by side
+     in a column that narrow. Stack it and let the buttons span. */
+  .integration-card-action-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .integration-card-action-hint { text-align: left; }
+  .integration-actions { display: flex; gap: 8px; }
+  .integration-actions > * { flex: 1; }
+
+  /* The filter chips were clipped against the modal header. */
+  .modal-body { padding-top: 12px; }
+  .modal { max-height: 88dvh; }
+}
