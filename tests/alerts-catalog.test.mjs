@@ -132,6 +132,55 @@ describe('buildAlerts', () => {
     assert.match(owing.detail, /2 open expediente/);
   });
 
+  test('the reduced retención is raised when it ENDS, not while it is available', () => {
+    // Available is a standing fact and belongs nowhere near an alerts screen.
+    // The moment that costs money is the switch back to 15%: invoicing at 7%
+    // after the window closes under-withholds and shows up as a mismatch
+    // against the client's Modelo 190.
+    const alta = '2024-03-01';
+    const quiet = buildAlerts({ ...base, altaDate: alta }).find((a) => a.id === 'retencion-reducida');
+    assert.equal(quiet.live, false, 'a three-year-away expiry was raised as an alert');
+    assert.match(quiet.headline, /7% available until 31 December 2026/);
+
+    const near = buildAlerts({ ...base, now: at('2026-11-21'), altaDate: alta })
+      .find((a) => a.id === 'retencion-reducida');
+    assert.equal(near.live, true);
+    assert.equal(near.dueInDays, 40);
+  });
+
+  test('an expired or unknown retención window produces no card at all', () => {
+    assert.equal(buildAlerts({ ...base, altaDate: '2019-03-01' }).find((a) => a.id === 'retencion-reducida'), undefined);
+    assert.equal(buildAlerts(base).find((a) => a.id === 'retencion-reducida'), undefined,
+      'a start date was assumed for someone whose censo has not been read');
+  });
+
+  test('the pluriactividad refund tells you to check, never to claim', () => {
+    // TGSS has returned this de oficio since the 2017 reform. Telling someone
+    // to apply for money that arrives automatically wastes their time and
+    // misstates the rule.
+    const c = buildAlerts({ ...base, now: at('2027-03-21'), filerKinds: ['autonomo', 'employee'] })
+      .find((a) => a.id === 'pluriactividad-refund');
+    assert.equal(c.live, true);
+    assert.match(c.detail, /paid automatically/);
+    assert.match(c.rule, /de oficio/);
+    // The instruction must be to verify, not to apply. (My first attempt at
+    // this assertion used a lookahead that failed on the correct copy — the
+    // negation comes BEFORE the verb, "not apply for it".)
+    assert.match(c.detail, /not apply for it/);
+    assert.ok(!/\bclaim it\b|\brequest it\b/i.test(c.detail),
+      'the card told the user to claim money that arrives automatically');
+    // Employment stays a candidate until payroll is connected, so this is a
+    // prompt to check, never an assertion that money is owed.
+    assert.equal(c.grounded, false);
+  });
+
+  test('someone who is only autónomo is not shown a pluriactividad refund', () => {
+    assert.equal(
+      buildAlerts({ ...base, now: at('2027-03-21'), filerKinds: ['autonomo'] })
+        .find((a) => a.id === 'pluriactividad-refund'),
+      undefined);
+  });
+
   test('cards built on candidate kinds are marked unconfirmed', () => {
     const grounded = buildAlerts({ ...base, filerKinds: ['autonomo'] })
       .find((a) => a.id === 'quarterly-303-130');

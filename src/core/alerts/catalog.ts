@@ -241,6 +241,13 @@ export interface AlertInputs {
    * bill of health, which is the one thing this card must never invent.
    */
   /**
+   * First alta in RETA, from AEAT censo. Drives the reduced-retención window,
+   * which runs to the end of the second calendar year after the alta year.
+   * Null when the censo has not been read — the card then does not appear at
+   * all rather than assuming a start date.
+   */
+  altaDate?: string | Date | null;
+  /**
    * What TGSS says, once it has actually been read. `contributionBaseEur`
    * absent means unread — never zero. A zero base would render as a factual
    * claim about what this person pays.
@@ -599,6 +606,90 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
       action: { kind: 'task', label: 'Show me what is open',
                 say: 'What does the Agencia currently have open against me — debts, aplazamientos, expedientes or documents pending — and what is the deadline on each?' },
     });
+  }
+
+  // ── 5b. The reduced retención running out ──────────────────────────────
+  // A new autónomo in a professional activity may invoice at 7% instead of 15%
+  // for the alta year and the two following ones. The moment that matters is
+  // not while it is available — that is a standing fact, not an alert — but
+  // when it ENDS, because invoices issued after it must carry 15%. Getting
+  // that wrong under-withholds and shows up as a discrepancy against the
+  // client's Modelo 190.
+  {
+    const alta = input.altaDate ? new Date(input.altaDate) : null;
+    if (alta && !Number.isNaN(alta.getTime())) {
+      // Alta year plus the two following, so it expires on 31 December of
+      // altaYear + 2.
+      const endsOn = d(alta.getUTCFullYear() + 2, 12, 31);
+      const left = daysUntil(now, endsOn);
+      if (left >= 0) {
+        cards.push({
+          id: 'retencion-reducida',
+          title: 'Reduced IRPF retención on your invoices',
+          severity: severityFromDays(left),
+          dueInDays: left,
+          live: withinHorizon(left),
+          headline: `7% available until ${fmt(endsOn)}`,
+          detail: `From ${fmt(d(alta.getUTCFullYear() + 3, 1, 1))} your invoices carry 15% again. `
+                + 'Applies to professional activities, and using it is your choice, not an obligation.',
+          rule: 'A first alta in a professional activity may apply 7% retención in the year of alta '
+              + 'and the two following calendar years, instead of the general 15%. The reduced rate '
+              + 'is optional. What is not optional is that the rate on the invoice matches what the '
+              + 'client declares in their Modelo 190 — a mismatch is what generates the requerimiento.',
+          source: {
+            label: 'Infoautónomos — retención reducida del IRPF para nuevos autónomos',
+            url: 'https://www.infoautonomos.com/blog/autonomos/retencion-reducida-del-irpf-nuevos-autonomos/',
+          },
+          grounded: true,
+          action: { kind: 'task', label: 'What rate should I be invoicing at',
+                    say: 'What IRPF retención should my invoices carry right now, and when does that change?' },
+        });
+      }
+    }
+  }
+
+  // ── 5c. Pluriactividad — money owed back, automatically ────────────────
+  // Contributing in both RETA and the general regime above the annual ceiling
+  // creates a right to 50% of the excess back. Since the 2017 reform TGSS pays
+  // this DE OFICIO — no application — with the regularisation completing by
+  // 30 April and payment landing between April and June.
+  //
+  // So the card must not tell anyone to claim it. Telling someone to apply for
+  // something that arrives automatically wastes their afternoon and makes the
+  // product look like it does not know the rules. What is worth saying is: it
+  // should have arrived, check that it did.
+  {
+    const kinds = input.filerKinds ?? [];
+    if (kinds.includes('autonomo') && kinds.includes('employee')) {
+      const y = now.getUTCFullYear();
+      const cutoff = d(y, 4, 30);
+      const target = daysUntil(now, cutoff) >= 0 ? cutoff : d(y + 1, 4, 30);
+      const left = daysUntil(now, target);
+      cards.push({
+        id: 'pluriactividad-refund',
+        title: 'Overpaid contributions in pluriactividad',
+        severity: severityFromDays(left),
+        dueInDays: left,
+        live: withinHorizon(left),
+        headline: `Settled by ${fmt(target)}`,
+        detail: 'If your RETA and employed contributions together passed the annual ceiling, half the '
+              + 'excess comes back to you. It is paid automatically, so the thing to do is check it '
+              + 'arrived, not apply for it.',
+        rule: 'Contributing in more than one regime above the annual ceiling gives a right to 50% of '
+            + 'the excess, capped at 50% of the RETA contributions paid. Since the 2017 reform the '
+            + 'Tesorería returns it de oficio: the regularisation completes by 30 April and payment '
+            + 'usually lands between April and June, with no application from you.',
+        source: {
+          label: 'Infoautónomos — la pluriactividad de los autónomos y su cotización',
+          url: 'https://www.infoautonomos.com/seguridad-social/pluriactividad-autonomos/',
+        },
+        // Employment is a candidate kind until a payroll source is connected,
+        // so this is a prompt to check, never an assertion that money is owed.
+        grounded: false,
+        action: { kind: 'task', label: 'Check if I am owed a refund',
+                  say: 'I have been both autónomo and employed. Was I over the contribution ceiling, and did the automatic refund arrive?' },
+      });
+    }
   }
 
   // ── 6. VeriFactu — the deadline that moved ─────────────────────────────

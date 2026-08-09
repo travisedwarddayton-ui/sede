@@ -106,11 +106,19 @@ Sources: [Wolters Kluwer cuotas 2026](https://www.wolterskluwer.com/es-es/expert
   subject to retención does not file 130 at all. Sede applies 130 to every
   `autonomo` with no test of that threshold, so it can tell a person to file
   something they are exempt from. **WRONG FOR SOME PERSONAS.**
-- **Retención rate on issued invoices**: 15 %, or 7 % for new autónomos (first
-  three years) and certain arts activities. **NOT COVERED.**
+- **Retención rate on issued invoices**: 15 %, or 7 % for a first alta in a
+  professional activity during the alta year and the two following calendar
+  years. COVERED, and deliberately raised only as the window ENDS: while it is
+  available it is a standing fact, but invoicing at 7 % after it closes
+  under-withholds and shows up as a mismatch against the client's Modelo 190.
 - **Pluriactividad refund**: contributing in both RETA and the general regime
-  above the 2026 ceiling of 17.339,57 € gives a right to a refund of 50 % of the
-  excess. Real money, claimable, and nobody is told. **NOT COVERED.**
+  above the 2026 ceiling of 17.339,57 € gives a right to 50 % of the excess back,
+  capped at 50 % of the RETA contributions paid. ⚠️ **It is paid automatically.**
+  Since the 2017 reform TGSS returns it *de oficio*: the regularisation completes
+  by 30 April and payment lands April–June with no application. A first draft of
+  this card told the user to claim it, which would have been confidently wrong
+  advice. COVERED as a prompt to verify receipt, marked ungrounded because
+  employment stays a candidate kind until a payroll source is connected.
 - Beckham eligibility — COVERED by its own graph.
 
 Sources: [Infoautónomos modelo 130](https://www.infoautonomos.com/fiscalidad/modelo-130-irpf-autonomos/),
@@ -159,8 +167,8 @@ surface for nobody — fail-closed, and gap 9 below.
 | 3 | 130 applied without the 70 %-retención exemption test | OPEN — the card now says so in its rule rather than asserting the obligation silently |
 | 4 | Cuota amount, tramo, regularización, tarifa plana clock | PARTIAL — TGSS driver built (`src/core/segsocial/fetch.ts`), default-off behind `SEDE_SEGSOCIAL_DRIVER_ENABLED` until one run is watched end to end. Base surfaces on the RETA card once read; tramo and regularización still need the income side |
 | 5 | Debts, aplazamientos, open expedientes have no card | CLOSED — one `aeat-standing` card, fail-closed on unread |
-| 6 | Pluriactividad refund right | OPEN |
-| 7 | Retención rate to apply on issued invoices | OPEN |
+| 6 | Pluriactividad refund right | CLOSED — card raised near the 30 April settlement. ⚠️ Research correction: TGSS pays this **de oficio** since the 2017 reform, so the card says check it arrived, never apply |
+| 7 | Retención rate to apply on issued invoices | CLOSED — the 7% window is raised when it ENDS (alta year + 2), which is the moment that costs money; silent while it is merely available |
 | 8 | IT / cese de actividad | OPEN — the TGSS read exists now, but neither is on the pages it captures |
 | 9 | Nothing infers `withholds-irpf` or `pays-business-rent` | OPEN — both are observable from Holded (payments carrying retención, rent expense lines) |
 
