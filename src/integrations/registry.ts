@@ -47,6 +47,14 @@ export const INTEGRATION_CATALOG: IntegrationMeta[] = [
     // the API key from /settings/developers. See src/core/agentic-login/holded.ts.
     authType: 'agent',
     agenticLogin: true,
+    // Manual path for anyone who already has a key, or whose streamed login
+    // won't run. POST /connect with { apiKey } takes the same route the
+    // extractor's register() takes: save credentials, schedule the refresh,
+    // backfill, then offer the optional cert step.
+    manualApiKey: {
+      label:    'Holded API key',
+      helpText: 'Holded → Control Panel → Developers → New API key, with read scopes on invoicing.',
+    },
     category: 'finance',
     comingSoon: false,
     onboardingComplexity: 'instant',

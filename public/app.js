@@ -2495,6 +2495,72 @@ function renderIntegrationGrid(container) {
     });
   });
 
+  // Manual API-key box under Connect. POSTs { apiKey } to the same
+  // /api/integrations/<id>/connect the agentic flow finishes on, so a key
+  // pasted here lands in the identical state: credentials saved, refresh
+  // scheduled, backfill queued, optional cert step offered.
+  container.querySelectorAll('[data-action="connect-manual-key"]').forEach(btn => {
+    const id     = btn.dataset.id;
+    const input  = container.querySelector(`[data-manual-key-input="${id}"]`);
+    const errBox = container.querySelector(`[data-manual-key-error="${id}"]`);
+    const intg   = integrations.find(i => i.id === id);
+
+    const showError = (msg) => {
+      if (!errBox) return;
+      errBox.textContent = msg;
+      errBox.style.display = 'block';
+    };
+
+    const submit = async () => {
+      if (errBox) errBox.style.display = 'none';
+      const apiKey = (input?.value || '').trim();
+      if (!apiKey) {
+        showError('Paste a key first.');
+        input?.focus();
+        return;
+      }
+      btn.disabled = true;
+      const label = btn.textContent;
+      btn.textContent = 'Connecting…';
+      try {
+        const res = await apiFetch(`/api/integrations/${id}/connect`, {
+          method: 'POST',
+          body:   JSON.stringify({ apiKey }),
+        });
+        // The route answers 'apikey-required' when it saw no key at all, and
+        // 'error' when the provider rejected the one we sent. Anything that
+        // isn't a clean 'connected' is a failure the user needs to see —
+        // never close the box on an ambiguous status.
+        if (res.status !== 'connected') {
+          throw new Error(res.reason || res.message || `Could not connect (${res.status || 'no status'}).`);
+        }
+        if (input) input.value = '';
+        selectedIntegrationId = null;
+        // Optional inline second step (Holded's digital cert). Chain into it
+        // exactly as the agentic and credential-form paths do.
+        if (res.certPrompt) {
+          showAgentCertForm(id, res.certPrompt);
+          return;
+        }
+        showToast(`Connected ${intg?.name || id}.`, 'success');
+        await refreshAfterConnect();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = label;
+        showError(err.message || 'Could not connect.');
+      }
+    };
+
+    btn.addEventListener('click', (e) => { e.stopPropagation(); submit(); });
+    // Keep typing and clicking inside the box away from the card's
+    // select/deselect handler, and let Enter submit like any login field.
+    input?.addEventListener('click', (e) => e.stopPropagation());
+    input?.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); submit(); }
+    });
+  });
+
   // Integration-level disconnect (non-email only — email uses per-account actions)
   container.querySelectorAll('[data-action="disconnect-integration"]').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -2590,6 +2656,31 @@ function renderIntegrationCard(intg) {
     </div>
   ` : '';
 
+  // Manual key box, directly under Connect. Shown for any integration whose
+  // catalog entry declares `manualApiKey` (see IntegrationMeta) — the button
+  // above is still the recommended path, this is for the user who already
+  // holds a key or whose streamed sign-in won't run. Same POST /connect the
+  // agentic flow finishes on, so it lands in exactly the same state.
+  const manualKeyRow = (isSelected && intg.manualApiKey) ? `
+    <div class="integration-card-manual-row">
+      <label class="integration-card-manual-label" for="manual-key-${esc(intg.id)}">
+        Or paste a key you already have
+      </label>
+      <div class="integration-card-manual-controls">
+        <input class="integration-card-manual-input"
+               id="manual-key-${esc(intg.id)}"
+               type="password"
+               autocomplete="off" spellcheck="false"
+               placeholder="${esc(intg.manualApiKey.label)}"
+               aria-label="${esc(intg.manualApiKey.label)}"
+               data-manual-key-input="${esc(intg.id)}" />
+        <button class="btn btn-ghost btn-sm" data-action="connect-manual-key" data-id="${esc(intg.id)}">Use key</button>
+      </div>
+      ${intg.manualApiKey.helpText ? `<div class="integration-card-manual-help">${esc(intg.manualApiKey.helpText)}</div>` : ''}
+      <div class="integration-card-manual-error" data-manual-key-error="${esc(intg.id)}" style="display:none"></div>
+    </div>
+  ` : '';
+
   // A card is truly `.disabled` (muted, unclickable) only when it has no
   // guidance path. Partner integrations with guidance stay active — clicking
   // opens the guidance modal.
@@ -2605,6 +2696,7 @@ function renderIntegrationCard(intg) {
          data-complexity="${esc(intg.onboardingComplexity || 'instant')}">
       ${mainRow}
       ${actionRow}
+      ${manualKeyRow}
       ${subbody}
     </div>
   `;

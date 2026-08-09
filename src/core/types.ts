@@ -207,6 +207,23 @@ export interface IntegrationMeta {
    */
   agenticLogin?:         boolean;
   /**
+   * Manual escape hatch for an integration whose POST /connect route accepts
+   * a single `{ apiKey }` body. Set it and the marketplace card renders a key
+   * box directly under the Connect button, so a user who already holds a key
+   * (or who cannot run the streamed browser login — popup blocked, provider
+   * redesign, browserless down) can connect without the agentic flow.
+   *
+   * The label and helpText are declared per integration because the box is
+   * rendered before any request is made, so there is no server response to
+   * read them from. Only set this where /connect really does take an apiKey;
+   * an integration needing two or more fields belongs in the credential form,
+   * not here.
+   */
+  manualApiKey?: {
+    label:     string;
+    helpText?: string;
+  };
+  /**
    * Pin this integration to the top of the marketplace grid. Used for
    * geo/vertical-specific spotlights (e.g. Spanish hospitality POSes for
    * a Spain-focused tenant) without baking ordering into the catalog
