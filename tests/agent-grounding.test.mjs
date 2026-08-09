@@ -119,16 +119,65 @@ describe('grounding — generalises across situations', () => {
   test('connected sources are listed, and only the real gaps are flagged', () => {
     const b = block(PERSONAS.employee);
     assert.match(b, /Connected sources: aeat, dehu/);
-    // The not-connected list is DERIVED from the portal registry, so asserting
-    // its exact membership would pin the test to today's registry and fail the
-    // moment a portal is added — which is precisely the behaviour we want.
-    // Assert the invariant instead: unconnected portals are named, connected
-    // ones are not repeated as gaps.
-    const gaps = (b.match(/Not connected: ([^.]+)\./) || [])[1] || '';
+    // Membership is DERIVED from the portal registry, so asserting the exact
+    // list would pin the test to today's registry and fail the moment a portal
+    // is added — precisely the behaviour we want. Assert the invariant: every
+    // unconnected source is named in the gaps, and no connected one is.
+    const gaps = b.split('GAPS')[1].split('HOW TO USE THIS:')[0];
     assert.ok(gaps.includes('dgt'), 'an unconnected portal must be named');
     assert.ok(gaps.includes('ajuntament'), 'an unconnected portal must be named');
-    assert.ok(!gaps.includes('dehu'), 'a connected source must not be listed as a gap');
-    assert.ok(!/\baeat\b/.test(gaps), 'a connected source must not be listed as a gap');
+    assert.ok(!/^\s+- dehu /m.test(gaps), 'a connected source must not be listed as a gap');
+    assert.ok(!/^\s+- aeat /m.test(gaps), 'a connected source must not be listed as a gap');
+  });
+
+  test('a source with no driver is never something the user is told to connect', () => {
+    // The failure this pins: asked about a RETA base, the agent replied
+    // "connect your payroll system or upload your latest payslip". There is no
+    // TGSS driver, so there is no action, and inventing one is worse than
+    // saying so. An autónomo has no payslip to give.
+    const b = block(PERSONAS.brandNew);
+    assert.match(b, /CANNOT BE READ AT ALL YET/);
+    assert.match(b, /Do NOT tell the user to connect them/);
+    assert.match(b, /never invent a substitute|do NOT invent a substitute/i);
+
+    const unusable = b.split('CANNOT BE READ AT ALL YET')[1].split('HOW TO USE THIS:')[0];
+    assert.ok(/seg-?social/.test(unusable), 'the social security source must be flagged unreadable');
+    // It must describe the SOURCE and defer to the derived regime, not assert a
+    // persona. A map every persona reads cannot say "this user is autónomo".
+    assert.match(unusable, /depends on the regime/);
+    assert.ok(!/this user is/i.test(unusable), 'the capability map asserted a persona');
+
+    // And the readable half must not have swallowed it: a source with no driver
+    // must never appear with a "To settle it" action.
+    const readable = (b.match(/Not read yet: ([^\n]+)/) || [])[1] || '';
+    assert.ok(!/seg-?social/.test(readable), 'an unreadable source was given a resolver');
+  });
+
+  test('no capability text assumes a persona, so 1k of them can share it', () => {
+    // Every persona reads the same capability map. A line in it that asserts
+    // one situation ("this user is autónomo", "your employer files this") is
+    // wrong for everyone else, and wrong silently.
+    for (const [name, p] of Object.entries(PERSONAS)) {
+      const b = block(p);
+      const gaps = b.split('GAPS')[1].split('HOW TO USE THIS:')[0];
+      assert.ok(!/this user is (an? )?(autónomo|autonomo|employee)/i.test(gaps),
+        `${name}: a persona was asserted in shared capability text`);
+      assert.ok(!/your (payslip|payroll|employer)/i.test(gaps),
+        `${name}: employment was assumed in shared capability text`);
+    }
+  });
+
+  test('every source is accounted for exactly once, whatever it is keyed as', () => {
+    // PORTAL_REGISTRY says `seg-social`, profile.sources says `segsocial`. The
+    // union used to list both, so the agent saw one system as two.
+    const b = buildGroundingBlock({
+      identity: { fullName: 'TEST PERSON', nif: 'Z1111111J' },
+      fiscal:   {},
+      sources:  { segsocial: { connected: false } },
+    });
+    const gaps = b.split('GAPS')[1].split('HOW TO USE THIS:')[0];
+    const mentions = (gaps.match(/seg-?social/g) || []).length;
+    assert.equal(mentions, 1, `social security named ${mentions} times, expected once`);
   });
 
   test('every persona is told not to ask for what is already known', () => {

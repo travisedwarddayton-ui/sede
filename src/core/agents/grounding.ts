@@ -26,6 +26,7 @@
 
 import type { UserProfile } from '../profile/types.js';
 import { PORTAL_REGISTRY } from '../login/portals.js';
+import { capabilityFor, normaliseSourceKey } from '../sources/capability.js';
 
 /** What actually settles each gap, so the agent never has to guess or ask. */
 const RESOLVER: Record<string, string> = {
@@ -132,20 +133,39 @@ export function buildGroundingBlock(profile: UserProfile | null): string {
   //   AEAT              read over mTLS, so it has no portal entry
   //   profile.sources   anything already recorded, including integrations
   //                     like Holded that arrive from the integration catalog
-  const knownSources = new Set<string>([
-    ...Object.keys(PORTAL_REGISTRY),
-    'aeat',
-    ...Object.keys(src ?? {}),
-  ]);
-  const ALL = [...knownSources].sort();
-  const connected = ALL.filter((k) => src?.[k]?.connected);
-  const missing   = ALL.filter((k) => !src?.[k]?.connected);
+  // Slugs and profile keys disagree by a hyphen (`seg-social` vs `segsocial`),
+  // which listed one system twice under two names. Normalise before the union.
+  const byKey = new Map<string, string>();
+  for (const k of [...Object.keys(PORTAL_REGISTRY), 'aeat', ...Object.keys(src ?? {})]) {
+    byKey.set(normaliseSourceKey(k), k);
+  }
+  const ALL = [...byKey.values()].sort();
+  const isConnected = (k: string) => !!src?.[k]?.connected || !!src?.[normaliseSourceKey(k)]?.connected;
+  const connected = ALL.filter(isConnected);
+  const missing   = ALL.filter((k) => !isConnected(k));
   known.push(connected.length
     ? `Connected sources: ${connected.join(', ')}`
     : 'Connected sources: none. Everything below is from the certificate alone.');
-  if (missing.length) {
-    unknown.push(`Not connected: ${missing.join(', ')}. Anything those systems hold is unread — `
-      + 'say so plainly rather than implying it is absent.');
+
+  // Two kinds of gap, and conflating them is what made the agent invent a way
+  // to fix one it cannot. A driver that exists but has not run is the user's
+  // next step; a driver that does not exist is Sede's problem and theirs to be
+  // told about, not to act on.
+  const unread   = missing.filter((k) => capabilityFor(k).readable);
+  const unusable = missing.filter((k) => !capabilityFor(k).readable);
+
+  if (unread.length) {
+    unknown.push(`Not read yet: ${unread.join(', ')}. A driver exists for each, so this is a step `
+      + 'that can actually be taken:\n'
+      + unread.map((k) => `      - ${k} holds ${capabilityFor(k).holds}. To settle it: ${capabilityFor(k).settles}.`).join('\n')
+      + '\n    Anything they hold is unread — say so plainly rather than implying it is absent.');
+  }
+  if (unusable.length) {
+    unknown.push('CANNOT BE READ AT ALL YET — Sede has no driver for these. This is a limitation on '
+      + 'Sede\'s side. Do NOT tell the user to connect them, do NOT imply a setting they can change, '
+      + 'and do NOT invent a substitute for them to upload or link instead:\n'
+      + unusable.map((k) => `      - ${k} holds ${capabilityFor(k).holds}.`
+          + (capabilityFor(k).note ? ` ${capabilityFor(k).note}` : '')).join('\n'));
   }
 
   return [
@@ -164,6 +184,12 @@ export function buildGroundingBlock(profile: UserProfile | null): string {
     '  • A candidate is not a fact. Never state an inferred filer kind or a heuristic',
     '    verdict as though it were confirmed.',
     '  • Unread is not the same as nothing. Never let "not connected" read as "you have none".',
+    '  • NEVER invent a way to fill a gap. If a source is listed above as unreadable, the only',
+    '    true thing to say is that Sede cannot read it yet. Do not reach for a document, an',
+    '    upload, an integration or a provider that is not named in this block, and never ask',
+    '    for a record this person\'s stated situation would not produce. Then answer the part',
+    '    you CAN answer from published rules and any figure they have already given you, and',
+    '    say which number you used.',
     '  • YOUR OWN EARLIER REPLIES IN THIS THREAD ARE NOT EVIDENCE. This block was read',
     '    from the profile just now; the thread may be hours old and sources get connected',
     '    between turns. Where anything you said before disagrees with the block above, the',
