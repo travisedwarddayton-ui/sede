@@ -64,11 +64,28 @@ ops/add_subdomain.py
 
 ```
 cd /mnt/projects/dev/sede
-sudo docker compose build && sudo docker compose up -d
+sudo HOME=/home/deathstar docker compose build && sudo HOME=/home/deathstar docker compose up -d
 ```
 
 Docker needs sudo on this box. Mongo / FalkorDB / Redis data lives in named
 volumes and survives `up -d` recreates.
+
+**Pass `HOME` explicitly.** Plain `sudo` resets `HOME` to `/root`, so the
+`${HOME}/.config/sede/sede-app-sa.json` bind in `docker-compose.yml` renders as
+`/root/.config/sede/sede-app-sa.json`. That path does not exist, and Docker's
+response to a missing bind source is to silently create an empty **directory**
+there and mount it. `GOOGLE_APPLICATION_CREDENTIALS` then points at a directory
+instead of the service-account key, with no error at boot — the original
+2026-08-09 deploy shipped this way and it went unnoticed only because `kms.ts`
+is unwired. Verify after any recreate:
+
+```
+sudo docker exec sede-sede-1 ls -l /gcloud/sede-app-sa.json   # a ~2.3 KB file, not a dir
+```
+
+**A recreate ends the signed-in cert session.** The PKCS#12 lives only in
+process memory (see below), so `up -d` on the `sede` service means re-uploading
+the certificate and signing in again. Time recreates accordingly.
 
 ## Diagnosing "it authenticates then loops back"
 
