@@ -19,8 +19,23 @@ services:
       REDIS_PORT: 6379
       BROWSERLESS_URL: ws://browserless:3000
       # Agentic-login browser source (Holded / other integration logins).
-      BROWSER_SOURCE: local-cdp
-      LOCAL_CDP_URL: http://host.docker.internal:9222
+      #
+      # `browserless` is the only source that works for a HOSTED sede: the
+      # Chromium lives in the sede-browserless-1 container and is streamed to
+      # whoever is signing in, over the remote-browser WS. It needs nothing on
+      # the host.
+      #
+      # `local-cdp` attaches to a Chromium running on the *host* with
+      # --remote-debugging-port=9222 (scripts/launch-browser-cdp.sh, macOS
+      # paths). It exists so a dev on their own laptop reuses their real Google
+      # session and gets one-click provider SSO. On this box no such browser
+      # runs, so every agentic login died at session-create with
+      # "could not discover WebSocket endpoint from host.docker.internal:9222".
+      #
+      # Both are overridable from .env now, so flipping to local-cdp for local
+      # dev no longer means editing compose.
+      BROWSER_SOURCE: ${BROWSER_SOURCE:-browserless}
+      LOCAL_CDP_URL: ${LOCAL_CDP_URL:-http://host.docker.internal:9222}
       NODE_OPTIONS: --dns-result-order=ipv4first
       CALENDAR_LANGGRAPH: "true"
       # Cert-login KMS — required at first cert upload. Forwarded from .env

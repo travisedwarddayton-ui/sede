@@ -165,6 +165,52 @@ Corrections applied at deploy time versus what the source comments still say:
 - `SEDE_AEAT_DRIVER_ENABLED` stays `false` until the mTLS handshake against
   `sede.agenciatributaria.gob.es` is validated with a real cert.
 
+## Agentic-login browser source — hosted sede must use browserless
+
+**Fixed 2026-08-09.** Every agentic login (Holded, Toast, TurboTax) failed at
+session-create with:
+
+```
+local-cdp: could not discover WebSocket endpoint from http://host.docker.internal:9222.
+Launch your browser with --remote-debugging-port=9222 first. Underlying error: fetch failed
+```
+
+`docker-compose.yml` had pinned `BROWSER_SOURCE=local-cdp`. That source attaches
+Playwright to a Chromium running on the **host** with `--remote-debugging-port=9222`
+— an affordance for a developer on their own laptop, so provider "Sign in with
+Google" reuses their real session. `scripts/launch-browser-cdp.sh` is macOS-only
+(`/Applications/Brave Browser.app/…`) and nothing on deathstar listens on 9222, so
+the popup died before the provider's login page ever loaded. Holded had therefore
+never connected: `connected_integrations` empty, zero transactions.
+
+The hosted deployment uses `browserless`. The Chromium lives in
+`sede-browserless-1`, is streamed to whoever is signing in over the remote-browser
+WS, and depends on nothing outside the compose network. Verified from the app
+container: `ws://browserless:3000` answers `/json/version`
+(HeadlessChrome/121), and browserless egress reaches `app.holded.com` (200) and
+`api.holded.com` (401, i.e. reachable and correctly rejecting an unauthenticated
+call).
+
+Both vars now read through `.env`, so local dev can flip back without editing
+compose:
+
+```
+BROWSER_SOURCE=local-cdp
+LOCAL_CDP_URL=http://host.docker.internal:9222
+```
+
+Note the cost of the switch: browserless starts from a cookieless profile, so a
+provider that offers only Google SSO needs the sign-in done inside the streamed
+popup. Holded accepts email + password there directly.
+
+Escape hatch if the streamed login ever fails: Holded also has a pure API-key
+path already wired server-side. `POST /api/integrations/holded/connect` with an
+empty body returns the `apikey-required` field schema; re-POST with
+`{"apiKey": "<key from Holded → Control Panel → Developers>"}` and the route
+saves credentials, schedules the 15-minute refresh, and kicks off the full
+backfill — same as the agentic path. The wizard does not surface it today
+because the catalog marks Holded `agenticLogin: true`.
+
 ## The certificate is session-only — no KMS, nothing at rest
 
 **Changed 2026-08-09.** The cert path no longer persists the PKCS#12 at all.
