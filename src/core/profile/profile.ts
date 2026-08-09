@@ -33,6 +33,46 @@ export async function getProfile(tenantId: string): Promise<UserProfile | null> 
 }
 
 /**
+ * Split a patch into the Mongo `$set` and `$unset` halves under `prefix`.
+ *
+ * The three-state contract every profile writer obeys — this is the whole
+ * reason the profile converges rather than accumulating:
+ *
+ *   value      the graph read it        → $set
+ *   null       the graph LOOKED and the source does not carry it → $unset
+ *   undefined  the graph did not look at all → left exactly as it was
+ *
+ * Collapsing the middle case into the third is what made the profile
+ * monotonic: a debt that gets paid, an expediente that closes, an activity
+ * that goes de alta, or a field whose extractor stops returning junk could
+ * never clear, because "no longer present" was indistinguishable from "not
+ * attempted". The last bad value simply stayed forever.
+ *
+ * So: writers that genuinely attempted a field must pass `?? null`, not leave
+ * it undefined. `undefined` is reserved for dimensions a given run never
+ * touched.
+ */
+/**
+ * A patch shape where every key may additionally be `null`, meaning "the graph
+ * looked and the source does not carry this — clear it".
+ */
+export type Clearable<T> = { [K in keyof T]?: T[K] | null };
+
+export function splitPatch(
+  prefix: string,
+  patch: Record<string, unknown>,
+): { set: Record<string, unknown>; unset: Record<string, ''> } {
+  const set: Record<string, unknown> = {};
+  const unset: Record<string, ''> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;          // not attempted — keep prior value
+    if (v === null) unset[`${prefix}.${k}`] = '';   // attempted, absent — clear
+    else set[`${prefix}.${k}`] = v;
+  }
+  return { set, unset };
+}
+
+/**
  * Upsert a slice of the profile under a top-level dimension. Each LangGraph
  * owns its own keys and writes only those — never the entire doc.
  *
@@ -45,11 +85,12 @@ export async function getProfile(tenantId: string): Promise<UserProfile | null> 
  * Behaviour:
  *   - On first call for a tenant, creates the doc with default sub-objects.
  *   - On subsequent calls, $set's only the patched keys under `<dimension>.k`.
+ *   - A key passed as `null` is $unset — see splitPatch for why that matters.
  *   - Always bumps `updatedAt`.
  */
 export async function updateProfileSection<
   D extends ProfileDimension,
-  P extends Partial<DimensionType<D>>,
+  P extends Clearable<DimensionType<D>>,
 >(
   tenantId: string,
   dimension: D,
@@ -62,12 +103,9 @@ export async function updateProfileSection<
   const col = await userProfilesCol();
   const now = new Date();
 
-  // Build $set with dotted paths so we never clobber unrelated sub-fields.
-  const set: Record<string, unknown> = { updatedAt: now };
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === undefined) continue;        // skip undefined — keep prior value
-    set[`${dimension}.${k}`] = v;
-  }
+  // Dotted paths so we never clobber unrelated sub-fields.
+  const { set, unset } = splitPatch(dimension, patch as Record<string, unknown>);
+  set.updatedAt = now;
 
   // $set with dotted path `<dimension>.<key>` conflicts with $setOnInsert
   // that touches the same dimension as a whole. Initialise only the
@@ -76,6 +114,7 @@ export async function updateProfileSection<
     { tenantId },
     {
       $set: set,
+      ...(Object.keys(unset).length ? { $unset: unset } : {}),
       $setOnInsert: {
         tenantId,
         createdAt: now,
@@ -92,11 +131,14 @@ export async function updateProfileSection<
 /**
  * Convenience — upsert one nested source (e.g. sources.holded) without
  * clobbering its peers. Pass the full sub-object you control.
+ *
+ * Same three-state contract as updateProfileSection: `null` clears the field,
+ * `undefined` leaves it alone. See splitPatch.
  */
 export async function updateProfileSource<K extends keyof UserProfileSources>(
   tenantId: string,
   source: K,
-  patch: Partial<NonNullable<UserProfileSources[K]>>,
+  patch: Clearable<NonNullable<UserProfileSources[K]>>,
 ): Promise<void> {
   if (!tenantId)             throw new Error('updateProfileSource: tenantId required');
   if (!source)               throw new Error('updateProfileSource: source required');
@@ -104,11 +146,8 @@ export async function updateProfileSource<K extends keyof UserProfileSources>(
 
   const col = await userProfilesCol();
   const now = new Date();
-  const set: Record<string, unknown> = { updatedAt: now };
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === undefined) continue;
-    set[`sources.${String(source)}.${k}`] = v;
-  }
+  const { set, unset } = splitPatch(`sources.${String(source)}`, patch as Record<string, unknown>);
+  set.updatedAt = now;
   // CRITICAL: $set with dotted path `sources.<k>.<field>` conflicts with
   // $setOnInsert that also touches `sources`. Only initialise the OTHER
   // dimensions on first insert.
@@ -116,6 +155,7 @@ export async function updateProfileSource<K extends keyof UserProfileSources>(
     { tenantId },
     {
       $set: set,
+      ...(Object.keys(unset).length ? { $unset: unset } : {}),
       $setOnInsert: {
         tenantId,
         createdAt: now,

@@ -152,7 +152,7 @@ export function extractIdentity(cert: forge.pki.Certificate): CertIdentity {
                   .toUpperCase();
   }
   if (!nif) {
-    // Older FNMT certs: NIF embedded in CN like "DAYTON, TRAVIS - 12345678X"
+    // Older FNMT certs: NIF embedded in CN like "APELLIDO, NOMBRE - 12345678X"
     const m = cn.match(/\b([XYZ]?\d{7,8}[A-Z])\b/);
     if (m) nif = m[1].toUpperCase();
   }

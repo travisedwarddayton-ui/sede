@@ -788,6 +788,23 @@ async function persist_to_profile(s: S): Promise<U> {
   const docs      = find('documentos_pendientes')?.data ?? {};
   const avales    = find('avales')?.data ?? {};
 
+  /**
+   * Did this endpoint actually answer on this run?
+   *
+   * This is the difference between the two ways a field can be missing, and
+   * the profile writer needs to be told which one it is: an endpoint that
+   * answered and did not carry the field must CLEAR it (null), while an
+   * endpoint that never ran must leave the prior value alone (undefined).
+   * Passing undefined for both is what pinned "&nbsp;&nbsp;" into the profile
+   * permanently — pickText correctly rejected the junk, the writer read that
+   * rejection as "not attempted", and the stale value from the run before the
+   * fix outlived every subsequent refresh.
+   */
+  const ran = (id: EndpointId) => find(id)?.ok === true;
+  /** Value if the endpoint answered, null to clear if it answered blank, undefined if it never ran. */
+  const from = <T>(id: EndpointId, v: T | undefined): T | null | undefined =>
+    ran(id) ? (v ?? null) : undefined;
+
   await updateProfileSource(s.input.tenantId, 'aeat', {
     connected:          s.certAccepted,
     lastFetchAt:        new Date(),
@@ -798,19 +815,19 @@ async function persist_to_profile(s: S): Promise<U> {
     // returns `fiscalAddress` and, on this page, returns the literal
     // "&nbsp;&nbsp;" because it matches the wrong cell. Prefer the verified
     // extraction and fall back only to a regex value that is actually text.
-    fiscalAddress:      pickText((censo as any).domicilioFiscal) ?? pickText(censo.fiscalAddress),
-    nationality:        pickText((censo as any).nacionalidad),
-    iaeEpigrafes:       Array.isArray(censo.iaeEpigrafes) ? censo.iaeEpigrafes : undefined,
-    altaDate:           typeof censo.altaDate === 'string' ? censo.altaDate : undefined,
-    regime:             composeRegime(censo, filings),
-    deudasClean:        typeof deudas.clean === 'boolean' ? deudas.clean : undefined,
-    totalDebtEur:       typeof deudas.totalDebtEur === 'string' ? deudas.totalDebtEur : undefined,
-    hasAplazamiento:    typeof deudas.hasAplazamiento === 'boolean' ? deudas.hasAplazamiento : undefined,
-    expedientesTotal:   typeof expds.total === 'number' ? expds.total : undefined,
-    expedientesOpen:    typeof expds.open === 'number' ? expds.open : undefined,
-    viesActive:         typeof vies.viesActive === 'boolean' ? vies.viesActive : undefined,
-    docsPendientesCount: typeof docs.count === 'number' ? docs.count : undefined,
-    avalesCount:        typeof avales.count === 'number' ? avales.count : undefined,
+    fiscalAddress:      from('censo', pickText((censo as any).domicilioFiscal) ?? pickText(censo.fiscalAddress)),
+    nationality:        from('censo', pickText((censo as any).nacionalidad)),
+    iaeEpigrafes:       from('censo', Array.isArray(censo.iaeEpigrafes) ? censo.iaeEpigrafes : undefined),
+    altaDate:           from('censo', typeof censo.altaDate === 'string' ? censo.altaDate : undefined),
+    regime:             from('censo', composeRegime(censo, filings)),
+    deudasClean:        from('deudas', typeof deudas.clean === 'boolean' ? deudas.clean : undefined),
+    totalDebtEur:       from('deudas', typeof deudas.totalDebtEur === 'string' ? deudas.totalDebtEur : undefined),
+    hasAplazamiento:    from('deudas', typeof deudas.hasAplazamiento === 'boolean' ? deudas.hasAplazamiento : undefined),
+    expedientesTotal:   from('expedientes', typeof expds.total === 'number' ? expds.total : undefined),
+    expedientesOpen:    from('expedientes', typeof expds.open === 'number' ? expds.open : undefined),
+    viesActive:         from('vies', typeof vies.viesActive === 'boolean' ? vies.viesActive : undefined),
+    docsPendientesCount: from('documentos_pendientes', typeof docs.count === 'number' ? docs.count : undefined),
+    avalesCount:        from('avales', typeof avales.count === 'number' ? avales.count : undefined),
   });
   return {};
 }

@@ -2,7 +2,7 @@
  * Passphrase-hint LangGraph.
  *
  * FNMT and idCAT export user P12s with a filename that includes the
- * holder's NIF/NIE — e.g. "Z2565215F.p12", "FNMT_12345678X.pfx",
+ * holder's NIF/NIE — e.g. "X0000000T.p12", "FNMT_12345678X.pfx",
  * "idcat_Y1234567Z_cert.p12". The default cert passphrase set during
  * issuance is, for many users, that same NIF — so populating the
  * passphrase field with the NIF saves a step for the common case.
@@ -50,7 +50,7 @@ function validate_filename(s: HintState): Update {
 /**
  * Match a Spanish tax-ID-like substring in the basename. Patterns:
  *   - DNI:  exactly 8 digits + 1 uppercase letter   (e.g. 12345678X)
- *   - NIE:  X|Y|Z + 7 digits + 1 uppercase letter  (e.g. Z2565215F)
+ *   - NIE:  X|Y|Z + 7 digits + 1 uppercase letter  (e.g. X0000000T)
  * The check letter is validated mod-23 to drop coincidental 8-char runs.
  */
 function extract_nif(s: HintState): Update {

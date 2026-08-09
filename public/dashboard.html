@@ -161,6 +161,14 @@
           </svg>
           <span>Tasks</span>
         </button>
+        <button class="tab" data-tab="profile" role="tab" aria-selected="false" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+            <circle cx="12" cy="7" r="4"/>
+          </svg>
+          <span>Profile</span>
+        </button>
       </nav>
     </div>
   </div>
@@ -500,6 +508,253 @@
     }
 
     /**
+     * Profile — where you stand, and who says so.
+     *
+     * The rule this screen is built on: never show a value without its
+     * provenance. A regime AEAT told us and a regime the user typed are not
+     * the same claim, and a permit expiry nobody has verified is not the same
+     * claim as a certificate expiry read out of the certificate. Every row
+     * therefore carries a source chip, and a field Sede has not got yet says
+     * so in words rather than rendering a blank, a zero, or a dash.
+     *
+     * It reads /api/profile and nothing else. No value is computed here that
+     * the server did not already derive — the client is a renderer, so the
+     * dashboard and the agent cannot drift into telling the user two
+     * different things.
+     */
+    var PROV = {
+      aeat:    { label: 'From AEAT',        cls: 'prov--gov'  },
+      dehu:    { label: 'From DEHú',        cls: 'prov--gov'  },
+      cert:    { label: 'From certificate', cls: 'prov--gov'  },
+      user:    { label: 'You told Sede',    cls: 'prov--self' },
+      derived: { label: 'Worked out',       cls: 'prov--calc' },
+      none:    { label: 'Not connected',    cls: 'prov--none' },
+    };
+
+    function fmtDate(v) {
+      if (!v) return null;
+      var d = new Date(v);
+      if (isNaN(d.getTime())) return null;
+      return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+    function daysUntil(v) {
+      if (!v) return null;
+      var d = new Date(v);
+      if (isNaN(d.getTime())) return null;
+      return Math.ceil((d.getTime() - Date.now()) / 86400000);
+    }
+    function fmtWhen(v) {
+      var d = v ? new Date(v) : null;
+      if (!d || isNaN(d.getTime())) return null;
+      var mins = Math.round((Date.now() - d.getTime()) / 60000);
+      if (mins < 1)  return 'just now';
+      if (mins < 60) return mins + ' min ago';
+      if (mins < 1440) return Math.round(mins / 60) + ' h ago';
+      return fmtDate(v);
+    }
+
+    /** One labelled fact. `val` null/undefined renders the honest-absence text. */
+    function prow(label, val, prov, missing) {
+      var has = val !== null && val !== undefined && val !== '';
+      var p   = PROV[has ? prov : (missing ? 'none' : prov)] || PROV.none;
+      return ''
+        + '<div class="prow">'
+        +   '<dt class="prow-k">' + esc(label) + '</dt>'
+        +   '<dd class="prow-v' + (has ? '' : ' prow-v--absent') + '">'
+        +     esc(has ? String(val) : (missing || 'Not known yet'))
+        +     '<span class="prov ' + p.cls + '">' + esc(p.label) + '</span>'
+        +   '</dd>'
+        + '</div>';
+    }
+    function psection(title, note, rows) {
+      var body = rows.filter(Boolean).join('');
+      if (!body) return '';
+      return '<section class="pcard"><h2 class="pcard-h">' + esc(title) + '</h2>'
+           + (note ? '<p class="pcard-note">' + esc(note) + '</p>' : '')
+           + '<dl class="prows">' + body + '</dl></section>';
+    }
+
+    function renderProfile() {
+      head.hidden = true;
+      host.className = 'drill';
+      host.setAttribute('aria-busy', 'true');
+      host.innerHTML = '<div class="alerts-loading">Reading your file…</div>';
+
+      fetch('/api/profile', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (p) {
+          host.removeAttribute('aria-busy');
+          if (!p || p.empty) {
+            host.innerHTML = '<div class="drill-head"><h1>Your status</h1>'
+              + '<p>Nothing read yet. Sede fills this in from AEAT and DEHú while you are '
+              + 'signed in with your certificate.</p></div>'
+              + '<button class="btn" id="prof-refresh" type="button">Read my file now</button>';
+            wireRefresh();
+            return;
+          }
+
+          var id     = p.identity || {},
+              cert   = id.certIdentity || {},
+              permit = id.permit || {},
+              fis    = p.fiscal || {},
+              src    = p.sources || {},
+              aeat   = src.aeat || {},
+              dehu   = src.dehu || {};
+
+          var certLeft   = daysUntil(cert.notAfter);
+          var permitLeft = daysUntil(permit.expires);
+
+          // Regime provenance is a real distinction, not decoration: AEAT said
+          // it, the user confirmed it, or nobody has.
+          var regimeTxt = aeat.regime || (fis.regime && fis.regime !== 'unknown' ? fis.regime : null);
+          var regimeSrc = aeat.regime ? 'aeat' : (fis.regimeSource === 'user' ? 'user' : 'derived');
+
+          var modelos = (fis.applicableModelos || []).concat(fis.candidateModelos || []);
+          modelos.sort(function (a, b) {
+            var x = a.daysUntilNext, y = b.daysUntilNext;
+            if (x === null || x === undefined) return 1;
+            if (y === null || y === undefined) return -1;
+            return x - y;
+          });
+
+          var html = ''
+            + '<div class="drill-head"><h1>Your status</h1>'
+            +   '<p>Everything Sede knows about you, and where each part came from. '
+            +      'Last updated ' + esc(fmtWhen(p.updatedAt) || 'never') + '.</p>'
+            + '</div>'
+
+            + psection('Who you are', null, [
+                prow('Name',        id.fullName, 'cert'),
+                prow('NIF / NIE',   id.nif,      'cert'),
+                prow('Certificate', cert.issuerCN, 'cert'),
+                prow('Certificate valid until',
+                     cert.notAfter ? fmtDate(cert.notAfter) + (certLeft !== null ? '  (' + certLeft + ' days)' : '') : null,
+                     'cert'),
+              ])
+
+            + psection('Right to be here',
+                permit.source === 'self-reported'
+                  ? 'Sede cannot read your permit anywhere: the extranjería portal does not carry permit type or TIE expiry. This is what you told it.'
+                  : null,
+                [
+                  prow('Permit',    permit.kind, 'user', 'Not told to Sede yet'),
+                  prow('Expires',
+                       permit.expires ? fmtDate(permit.expires) + (permitLeft !== null ? '  (' + permitLeft + ' days)' : '') : null,
+                       'user', 'Not told to Sede yet'),
+                  prow('Conditions', permit.conditions, 'user', 'None recorded'),
+                ])
+
+            + psection('Where you stand with Hacienda', fis.summary || null, [
+                prow('Tax regime', regimeTxt, regimeSrc, 'Unconfirmed — nobody has told Sede and AEAT has not said'),
+                prow('Fiscal address', aeat.fiscalAddress, 'aeat',
+                     aeat.connected ? 'AEAT did not return one on the last read' : 'AEAT not connected'),
+                prow('Nationality', aeat.nationality, 'aeat',
+                     aeat.connected ? 'Not on the censo page' : 'AEAT not connected'),
+                prow('Registered activities (IAE)',
+                     (aeat.iaeEpigrafes && aeat.iaeEpigrafes.length) ? aeat.iaeEpigrafes.join(', ') : null,
+                     'aeat', aeat.connected ? 'None registered — you have no economic activity on file' : 'AEAT not connected'),
+                prow('Alta date', aeat.altaDate ? fmtDate(aeat.altaDate) || aeat.altaDate : null, 'aeat',
+                     aeat.connected ? 'Not on file' : 'AEAT not connected'),
+                prow('Beckham',
+                     fis.beckhamVerdict && fis.beckhamVerdict !== 'INSUFFICIENT-DATA'
+                       ? fis.beckhamVerdict.toLowerCase().replace(/-/g, ' ')
+                         + (fis.beckhamConfidence ? ' (' + fis.beckhamConfidence + ' confidence)' : '')
+                       : null,
+                     'derived',
+                     'Not enough data to judge — asserting it needs a filed Modelo 151'),
+              ])
+
+            + psection('Money owed', null, [
+                prow('Debts with AEAT',
+                     typeof aeat.deudasClean === 'boolean'
+                       ? (aeat.deudasClean ? 'Clear' : 'Outstanding' + (aeat.totalDebtEur ? ' — ' + aeat.totalDebtEur : ''))
+                       : null,
+                     'aeat', aeat.connected ? 'Not read on the last run' : 'AEAT not connected'),
+                prow('Deferral in place',
+                     typeof aeat.hasAplazamiento === 'boolean' ? (aeat.hasAplazamiento ? 'Yes' : 'No') : null,
+                     'aeat', aeat.connected ? 'Not read on the last run' : 'AEAT not connected'),
+                prow('Open expedientes',
+                     typeof aeat.expedientesOpen === 'number'
+                       ? aeat.expedientesOpen + ' open of ' + (aeat.expedientesTotal ?? aeat.expedientesOpen)
+                       : null,
+                     'aeat', aeat.connected ? 'Not read on the last run' : 'AEAT not connected'),
+                prow('Documents awaiting your signature',
+                     typeof aeat.docsPendientesCount === 'number' ? String(aeat.docsPendientesCount) : null,
+                     'aeat', aeat.connected ? 'Not read on the last run' : 'AEAT not connected'),
+                prow('VIES (EU VAT) active',
+                     typeof aeat.viesActive === 'boolean' ? (aeat.viesActive ? 'Yes' : 'No') : null,
+                     'aeat', aeat.connected ? 'Not read on the last run' : 'AEAT not connected'),
+              ])
+
+            + (modelos.length
+                ? '<section class="pcard"><h2 class="pcard-h">What you file</h2>'
+                  + '<ul class="pmodelos">' + modelos.map(function (m) {
+                      var d = m.daysUntilNext;
+                      var urgency = d === null || d === undefined ? '' : (d < 14 ? ' is-soon' : (d < 45 ? ' is-near' : ''));
+                      return '<li class="pmodelo' + urgency + '">'
+                        + '<span class="pmodelo-code">' + esc(m.code) + '</span>'
+                        + '<span class="pmodelo-t"><b>' + esc(m.title) + '</b>'
+                        +   '<span>' + esc(m.recurrenceLabel || '') + '</span></span>'
+                        + '<span class="pmodelo-due">'
+                        +   esc(m.nextDue ? fmtDate(m.nextDue) : 'Window not open')
+                        +   (d !== null && d !== undefined ? '<span>' + esc(d + ' days') + '</span>' : '')
+                        + '</span></li>';
+                    }).join('') + '</ul></section>'
+                : '')
+
+            + psection('Where this comes from', null, [
+                prow('AEAT',
+                     aeat.connected ? 'Connected — last read ' + (fmtWhen(aeat.lastFetchAt) || 'unknown') : null,
+                     'aeat', 'Not connected'),
+                prow('DEHú',
+                     dehu.connected
+                       ? 'Connected — ' + (dehu.unreadCount || 0) + ' unread of ' + (dehu.totalCount || 0)
+                         + ', last read ' + (fmtWhen(dehu.lastFetchAt) || 'unknown')
+                       : null,
+                     'dehu', 'Not connected'),
+              ])
+
+            + '<button class="btn" id="prof-refresh" type="button">Read my file again</button>'
+            + '<p class="pfoot">Reading needs your certificate, which only exists while you are '
+            +   'signed in. Sign out and nothing refreshes until you come back.</p>';
+
+          host.innerHTML = html;
+          wireRefresh();
+        })
+        .catch(function (e) {
+          host.removeAttribute('aria-busy');
+          host.innerHTML = '<div class="alerts-loading">Could not read your file ('
+            + esc(e.message) + '). Reload to try again.</div>';
+        });
+
+      function wireRefresh() {
+        var b = document.getElementById('prof-refresh');
+        if (!b) return;
+        b.addEventListener('click', function () {
+          b.disabled = true;
+          b.textContent = 'Reading AEAT and DEHú…';
+          fetch('/api/profile/refresh', { method: 'POST', credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function () {
+              // The refresh is fire-and-forget server-side, so poll rather
+              // than pretend it finished the moment the request returned.
+              var tries = 0;
+              var iv = setInterval(function () {
+                if (++tries > 20) { clearInterval(iv); renderProfile(); return; }
+                fetch('/api/profile', { credentials: 'same-origin', cache: 'no-store' })
+                  .then(function (r) { return r.json(); })
+                  .then(function (d) {
+                    if (d && d.activity && d.updatedAt) { clearInterval(iv); renderProfile(); }
+                  })
+                  .catch(function () {});
+              }, 3000);
+            })
+            .catch(function () { b.disabled = false; b.textContent = 'Read my file again'; });
+        });
+      }
+    }
+
+    /**
      * Completing a task means the conversation is already underway when the
      * panel opens — not an empty box the user has to restate their intent
      * into. Loads the agent if needed, then puts the opening message in the
@@ -680,7 +935,7 @@
 
     // The tab bar drives these; keep one implementation rather than a second
     // copy that can drift.
-    window.SedeHome = { alerts: renderAlerts, notifications: renderNotifications, agents: renderAgents };
+    window.SedeHome = { alerts: renderAlerts, notifications: renderNotifications, agents: renderAgents, profile: renderProfile };
     renderAlerts();
   })();
 

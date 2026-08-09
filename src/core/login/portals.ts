@@ -100,7 +100,7 @@ export const DEHU: PortalConfig = {
       /Cerrar sesión/i,
       /Notificaciones Pendientes/i,
       /Notificaciones Realizadas/i,
-      /con NIF [A-Z]?\d{7,8}[A-Z]/i,        // "con NIF Z2565215F" sub-pattern
+      /con NIF [A-Z]?\d{7,8}[A-Z]/i,        // "con NIF X0000000T" sub-pattern
     ],
     textRxNone: [
       /Acceder a DEHú/i,                     // homepage button — means NOT logged in

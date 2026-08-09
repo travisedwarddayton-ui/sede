@@ -2892,3 +2892,85 @@ button.alert { width: 100%; text-align: left; font: inherit; cursor: pointer; }
 .permitform label { display: flex; flex-direction: column; gap: 6px; }
 .permitform label > span { font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .permitform textarea.form-input { resize: vertical; font: inherit; }
+
+/* ---------------------------------------------------------------------------
+   Profile tab — "your status", one fact per row with its provenance.
+
+   The provenance chip is the point of this screen, not an ornament: a regime
+   AEAT asserted and a regime the user typed carry different weight, and the
+   user has to be able to see which is which without opening the agent. So the
+   chip is part of the value, sits inside the <dd>, and never wraps away from
+   what it qualifies.
+   --------------------------------------------------------------------------- */
+.pcard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  margin: 0 0 14px;
+}
+.pcard-h {
+  margin: 0 0 2px;
+  font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted);
+}
+.pcard-note { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+
+.prows { margin: 12px 0 0; }
+.prow {
+  display: grid; grid-template-columns: minmax(0, 11em) 1fr; gap: 10px 18px;
+  padding: 9px 0; border-top: 1px solid var(--line);
+}
+.prow:first-child { border-top: 0; padding-top: 2px; }
+.prow-k { font-size: 13px; color: var(--muted); }
+.prow-v {
+  margin: 0; font-size: 14px; color: var(--ink); font-weight: 550;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px;
+}
+/* Absence is a real answer here, so it is styled as one — quieter than a
+   value, never an empty cell the user has to interpret. */
+.prow-v--absent { color: var(--muted); font-weight: 400; font-style: italic; }
+
+.prov {
+  flex: none;
+  font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 2px 7px; border-radius: 999px; font-style: normal;
+  border: 1px solid transparent;
+}
+.prov--gov  { background: #eaf0ff; color: var(--brand-dark); border-color: #d3e0ff; }
+.prov--self { background: #fff5e6; color: #92600a;           border-color: #ffe4b8; }
+.prov--calc { background: #f1f5f9; color: #475569;           border-color: #e2e8f0; }
+.prov--none { background: transparent; color: #94a3b8;       border-color: var(--line); }
+
+/* Filings. Ordered by how soon each one bites, so the row that matters is the
+   row at the top; the tint is the same "days until" the alerts use. */
+.pmodelos { list-style: none; margin: 12px 0 0; padding: 0; }
+.pmodelo {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px;
+  padding: 11px 0; border-top: 1px solid var(--line);
+}
+.pmodelo:first-child { border-top: 0; }
+.pmodelo-code {
+  font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px;
+  background: #f1f5f9; color: #475569; border-radius: 8px; padding: 5px 9px;
+}
+.pmodelo.is-near .pmodelo-code { background: #fff5e6; color: #92600a; }
+.pmodelo.is-soon .pmodelo-code { background: #fee2e2; color: #991b1b; }
+.pmodelo-t { display: flex; flex-direction: column; min-width: 0; }
+.pmodelo-t b    { font-size: 14px; font-weight: 600; color: var(--ink); }
+.pmodelo-t span { font-size: 12px; color: var(--muted); }
+.pmodelo-due {
+  text-align: right; font-size: 13px; color: var(--ink); white-space: nowrap;
+  display: flex; flex-direction: column;
+}
+.pmodelo-due span { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pmodelo.is-soon .pmodelo-due span { color: #991b1b; font-weight: 600; }
+
+.pfoot { margin: 12px 2px 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
+
+@media (max-width: 560px) {
+  .prow { grid-template-columns: 1fr; gap: 3px; padding: 10px 0; }
+  .prow-k { font-size: 12px; }
+  .pmodelo { grid-template-columns: auto 1fr; }
+  .pmodelo-due { grid-column: 2; text-align: left; flex-direction: row; gap: 8px; align-items: baseline; }
+}

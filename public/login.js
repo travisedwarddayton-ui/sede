@@ -33,7 +33,7 @@
 
   /**
    * FNMT and idCAT export cert filenames typically contain the holder's
-   * NIF/NIE (e.g. "Z2565215F.p12"). For many users that same NIF is the
+   * NIF/NIE (e.g. "X0000000T.p12"). For many users that same NIF is the
    * cert passphrase. We POST the filename through a server-side LangGraph
    * that extracts + checksum-validates the ID, then pre-fill the field.
    * If the user's passphrase is different, they overwrite.
