@@ -146,6 +146,19 @@ const PORT = process.env.PORT || 3200;
 
 const app = express();
 
+// In every deployment this process sits behind a reverse proxy on loopback
+// (cloudflared for sede.realtimedata.ai), which terminates TLS and forwards
+// plain HTTP with `X-Forwarded-Proto: https`. Without this, `req.secure` is
+// false, and express-session SILENTLY REFUSES to emit Set-Cookie whenever
+// `cookie.secure` is true — the session is still written to Mongo, the browser
+// just never receives it, so every post-login request is anonymous and bounces
+// back to the sign-in page. That is the cert-login redirect loop.
+//
+// 'loopback' (not `true`, not a hop count) is the tight setting: only 127.0.0.1
+// and ::1 may supply X-Forwarded-* headers. Paired with binding the published
+// port to 127.0.0.1 in docker-compose.yml, nothing off-box can spoof them.
+app.set('trust proxy', 'loopback');
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

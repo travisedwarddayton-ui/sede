@@ -4,7 +4,12 @@ services:
   sede:
     build: .
     ports:
-      - "3201:3200"            # host 3201 so it coexists with contra on 3200
+      # Bound to loopback so ONLY cloudflared can reach the origin. The public
+      # arrives via https://sede.realtimedata.ai; nothing on the LAN may talk
+      # to the app directly, which is also what makes `trust proxy: loopback`
+      # in src/server.ts safe (no off-box party can forge X-Forwarded-Proto).
+      # Host 3201 so it coexists with contra on 3200.
+      - "127.0.0.1:3201:3200"
     env_file: .env
     environment:
       MONGO_URI: mongodb://mongo:27017/sede

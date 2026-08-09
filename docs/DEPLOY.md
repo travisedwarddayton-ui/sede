@@ -15,7 +15,7 @@ Live: **https://sede.realtimedata.ai** (published 2026-08-09)
      │  ingress rule  sede.realtimedata.ai -> http://localhost:3201
      │  run by systemd  cloudflared-apostles.service  (--protocol http2)
      ▼
-  host :3201  ──►  sede-sede-1 :3200        (docker compose, this repo)
+  127.0.0.1:3201  ─►  sede-sede-1 :3200     (docker compose, this repo)
                      ├── sede-mongo-1        mongo:7          volume mongo_data
                      ├── sede-falkordb-1     falkordb:latest  volume falkordb_data
                      ├── sede-redis-1        redis:7-alpine   volume redis_data
@@ -69,6 +69,32 @@ sudo docker compose build && sudo docker compose up -d
 
 Docker needs sudo on this box. Mongo / FalkorDB / Redis data lives in named
 volumes and survives `up -d` recreates.
+
+## Proxy trust — the cert-login redirect loop
+
+**Fixed 2026-08-09.** Symptom: certificate auth succeeded, then the browser
+bounced straight back to the sign-in page. It was not an auth failure. The
+session was written to `contra_system.sessions` complete with the user object;
+the browser simply never received the cookie.
+
+Cause: `cookie.secure` is `true` (correct, the site is HTTPS-only), but
+cloudflared forwards plain HTTP to the origin. Without `trust proxy`, Express
+ignores `X-Forwarded-Proto: https`, so `req.secure` is `false`, and
+express-session **silently skips `Set-Cookie`** rather than sending a Secure
+cookie over what it believes is a plaintext connection. No cookie, no session,
+every subsequent request anonymous, `requireAuth` redirects to `/`.
+
+Fix, both halves required:
+
+- `app.set('trust proxy', 'loopback')` in `src/server.ts`, before the session
+  middleware. `'loopback'` rather than `true` or a hop count, so only 127.0.0.1
+  and ::1 may supply `X-Forwarded-*`.
+- `"127.0.0.1:3201:3200"` in `docker-compose.yml`, so nothing on the LAN can
+  reach the origin directly and forge those headers. Same posture as
+  `bri.realtimedata.ai`.
+
+Do not "fix" this by setting `COOKIE_SECURE=false`. That drops the `Secure`
+flag on a session cookie that authenticates a Spanish digital certificate.
 
 ## Runtime configuration
 
