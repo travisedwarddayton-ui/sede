@@ -48,6 +48,8 @@ const State = Annotation.Root({
   entryPages: Annotation<CapturedPage[]>({ default: () => [], reducer: (_, v) => v }),
   dataPages:  Annotation<CapturedPage[]>({ default: () => [], reducer: (_, v) => v }),
   authenticated: Annotation<boolean>({ default: () => false, reducer: (_, v) => v }),
+  /** The tenant's own NIF/NIE — the only marker a public page cannot contain. */
+  ownNif: Annotation<string>({ default: () => '', reducer: (_, v) => v }),
   result:     Annotation<LoginResult | null>({ default: () => null, reducer: (_, v) => v }),
 });
 type S = typeof State.State;
@@ -59,8 +61,12 @@ type U = Partial<S>;
 
 async function load_cert(s: S): Promise<U> {
   const col = await personsCol();
-  const p = await col.findOne({ tenantId: s.input.tenantId }, { projection: { _id: 0, certIdentity: 1 } });
-  return { certSerial: p?.certIdentity?.certSerial };
+  const p: any = await col.findOne(
+    { tenantId: s.input.tenantId },
+    { projection: { _id: 0, certIdentity: 1, personId: 1 } },
+  );
+  // personId is the NIF/NIE the certificate identified them by.
+  return { certSerial: p?.certIdentity?.certSerial, ownNif: String(p?.personId ?? '').toUpperCase() };
 }
 
 // ---------------------------------------------------------------------------
@@ -88,7 +94,7 @@ async function navigate_entry(s: S): Promise<U> {
     postLoadAction: !cfg.authFlow && (cfg.authStrategy === 'clave-saml' || cfg.authStrategy === 'hybrid')
       ? { [cfg.entryUrl]: async (page: any) => clickClaveCertTile(page, cfg) }
       : undefined,
-    certAcceptedDetector: (finalUrl, html) => detectAuthenticated(finalUrl, html, cfg),
+    certAcceptedDetector: (finalUrl, html) => detectAuthenticatedProven(finalUrl, html, cfg, s.ownNif),
   }).catch(() => [] as CapturedPage[]);
 
   const entryPages = allPages.slice(0, 1);
@@ -140,7 +146,24 @@ async function clickClaveCertTile(page: any, cfg: PortalConfig): Promise<void> {
 // produced false positives on public homepages.
 // ---------------------------------------------------------------------------
 
-function detectAuthenticated(finalUrl: string, html: string, cfg: PortalConfig): boolean {
+/**
+ * IDENTITY PROOF, applied to every portal.
+ *
+ * The marker sets below are words: "Cerrar sesión", "Notificaciones
+ * Pendientes", "Mis expedientes". All of them appear on PUBLIC pages that
+ * describe the service, so markers alone declared sessions that did not
+ * exist — observed on DEHú, where two identical runs disagreed and the
+ * optimistic one was written to the profile and rendered to the user as an
+ * empty inbox.
+ *
+ * A page that is genuinely yours contains YOUR identifier. A public one
+ * cannot. So when the tenant's NIF is known it is required; when it is not
+ * known we fall back to markers alone and the caller is expected to treat the
+ * result as weaker. This lives here rather than in one portal's fetcher
+ * because Mercurio, Importass and Carpeta authenticate the same way and can
+ * fail the same way.
+ */
+function detectAuthenticated(finalUrl: string, html: string, cfg: PortalConfig, ownNif = ''): boolean {
   // Negative markers — if any matches, NOT authenticated.
   if (cfg.landingMarkers.textRxNone) {
     for (const rx of cfg.landingMarkers.textRxNone) {
@@ -154,6 +177,13 @@ function detectAuthenticated(finalUrl: string, html: string, cfg: PortalConfig):
   }
   // No positive marker found → not authenticated.
   return false;
+}
+
+/** Markers matched AND the page proves whose it is. */
+function detectAuthenticatedProven(finalUrl: string, html: string, cfg: PortalConfig, ownNif: string): boolean {
+  if (!detectAuthenticated(finalUrl, html, cfg)) return false;
+  if (!ownNif) return true;                       // unknown identity → markers only
+  return html.toUpperCase().includes(ownNif);
 }
 
 // ---------------------------------------------------------------------------
@@ -265,3 +295,7 @@ export async function runGenericLogin(input: GraphInput): Promise<LoginResult> {
   if (!final.result) throw new Error(`Login produced no result for ${input.config.system}`);
   return final.result;
 }
+
+/** Test-only surface. These two decide whether a session is real, which is the
+ *  one thing in this file that must not regress silently. */
+export const __testables = { detectAuthenticated, detectAuthenticatedProven };
