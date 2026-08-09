@@ -241,6 +241,13 @@ export interface AlertInputs {
    * bill of health, which is the one thing this card must never invent.
    */
   /**
+   * Share of invoice revenue that states a retención (0..1), and what it was
+   * computed over. Absent means not computed — never 0. Used only to RAISE the
+   * Modelo 130 exemption as something to check, never to drop the filing.
+   */
+  retainedIncomePct?:     number;
+  retainedIncomeBaseEur?: number;
+  /**
    * First alta in RETA, from AEAT censo. Drives the reduced-retención window,
    * which runs to the end of the second calendar year after the alta year.
    * Null when the censo has not been read — the card then does not appear at
@@ -353,7 +360,15 @@ function firstSentence(text: string): string {
  * screen is generated from the tenant's position rather than from a list
  * somebody wrote once.
  */
-export function modeloCards(now: Date, kinds: FilerKind[], established: boolean): AlertCard[] {
+export function modeloCards(
+  now: Date,
+  kinds: FilerKind[],
+  established: boolean,
+  retainedPct?: number,
+): AlertCard[] {
+  // Only meaningful once there is revenue behind it; the caller passes it
+  // through only when the profile actually holds a computed ratio.
+  const exemptionLikely = typeof retainedPct === 'number' && retainedPct >= 0.7;
   // No kinds means Sede has not worked out what this person files. A guessed
   // obligation is worse than a missing one, so nothing is emitted.
   if (!kinds.length) return [];
@@ -387,6 +402,15 @@ export function modeloCards(now: Date, kinds: FilerKind[], established: boolean)
       detail: copy.detail
         ?? (merged && entry.code === '303'
           ? `Modelo 303 (VAT) and Modelo 130 (IRPF payment on account) for the closing quarter, filed by ${fmt(occ.due)}.`
+            // Raise the exemption, never apply it. An autónomo in a PROFESSIONAL
+            // activity whose income is ≥70% retained does not file 130 — but
+            // this reads invoice wording and cannot tell a professional
+            // activity from a business one, so it is a prompt to check.
+            + (exemptionLikely
+              ? ` Around ${Math.round(retainedPct! * 100)}% of your invoiced income states a retención;`
+                + ' above 70% a professional activity does not file the 130 at all, so check whether'
+                + ' it still applies to you. The 303 does either way.'
+              : '')
           : `${firstSentence(entry.description)} Filed by ${fmt(occ.due)}.`),
       rule: copy.rule ?? `${firstSentence(entry.description)} ${entry.penaltyNote}`,
       ...(copy.source ? { source: copy.source } : {}),
@@ -527,7 +551,7 @@ export function buildAlerts(input: AlertInputs): AlertCard[] {
   // rentals, intracommunity sales, foreign assets or a sociedad was told
   // nothing about 111, 115, 349, 720 or 200. Reading the catalog is what makes
   // this screen right for a thousand people rather than for one.
-  cards.push(...modeloCards(now, input.filerKinds ?? [], !input.filerKindsAreCandidates));
+  cards.push(...modeloCards(now, input.filerKinds ?? [], !input.filerKindsAreCandidates, input.retainedIncomePct));
 
   // ── 4. RETA contribution base ──────────────────────────────────────────
   {

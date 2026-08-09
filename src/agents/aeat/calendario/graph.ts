@@ -1020,7 +1020,19 @@ async function persist_to_profile_node(s: S): Promise<U> {
   // are deliberately kept off the profile to avoid downstream consumers
   // mistaking heuristic eligibility for confirmed election (the bug Travis
   // caught 2026-05-18 — Beckham assumed from candidate signals).
+  // The 70% Modelo 130 test needs a denominator, so the ratio is only written
+  // when there is EUR invoice revenue to compute it over. Writing 0 for a
+  // tenant with no invoices would read downstream as "none of your income
+  // carries retención", which is a claim rather than an absence.
+  const retained = (s.holded.totalEurRevenue ?? 0) > 0
+    ? {
+        retainedIncomePct:     (s.holded.retainedEurRevenue ?? 0) / s.holded.totalEurRevenue,
+        retainedIncomeBaseEur: s.holded.totalEurRevenue,
+      }
+    : {};
+
   await updateProfileSection(s.input.tenantId, 'fiscal', {
+    ...retained,
     filerKinds:           s.filerKinds.filter((f) => f.status === 'confirmed').map((f) => f.kind),
     candidateFilerKinds:  s.filerKinds.filter((f) => f.status === 'candidate').map((f) => f.kind),
     applicableModelos:    r.items

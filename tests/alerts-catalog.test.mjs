@@ -181,6 +181,24 @@ describe('buildAlerts', () => {
       undefined);
   });
 
+  test('the 70% Modelo 130 exemption is raised to check, never applied', () => {
+    const card = (o) => buildAlerts({ ...base, now: at('2026-10-05'), filerKinds: ['autonomo'], ...o })
+      .find((a) => a.id === 'quarterly-303-130');
+
+    // Below the threshold, and with no ratio at all, the card says nothing
+    // about it. An absent ratio is not a ratio of zero.
+    assert.ok(!/retenci/i.test(card({}).detail));
+    assert.ok(!/retenci/i.test(card({ retainedIncomePct: 0.4 }).detail));
+
+    const over = card({ retainedIncomePct: 0.82 });
+    assert.match(over.detail, /82% of your invoiced income states a retención/);
+    assert.match(over.detail, /check whether it still applies/);
+    // The card must not vanish: Sede cannot tell a professional activity from a
+    // business one, and the 303 is due regardless.
+    assert.ok(over, 'the filing card disappeared on a heuristic exemption');
+    assert.match(over.detail, /The 303 does either way/);
+  });
+
   test('cards built on candidate kinds are marked unconfirmed', () => {
     const grounded = buildAlerts({ ...base, filerKinds: ['autonomo'] })
       .find((a) => a.id === 'quarterly-303-130');

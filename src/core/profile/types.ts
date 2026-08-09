@@ -69,6 +69,19 @@ export interface UserProfileFiscal {
   }>;
   /** Share of revenue that is non-EUR/foreign-customer (0..1). */
   foreignSourcePct?: number;
+  /**
+   * Share of EUR invoice revenue whose description states a retención (0..1),
+   * with the revenue it was computed over.
+   *
+   * This exists for one decision: an autónomo in a PROFESSIONAL activity whose
+   * income is at least 70% subject to retención does not file Modelo 130 at
+   * all. It is a heuristic read of invoice wording, not a determination — Sede
+   * cannot tell a professional activity from a business one without the IAE
+   * section — so consumers must present it as something to check, never as an
+   * exemption granted. Absent means not computed, which is not the same as 0.
+   */
+  retainedIncomePct?:   number;
+  retainedIncomeBaseEur?: number;
   /** One-line summary of the fiscal posture — what the user is, tax-wise. */
   summary?:          string;
   /** Most recent Modelo 303 what-if run summary. */

@@ -1768,6 +1768,8 @@ app.get('/api/alerts', requireAuthApi, async (req, res) => {
           pending:   dehuSrc?.unreadCount ?? 0,
         },
         altaDate: profile?.sources?.aeat?.altaDate ?? null,
+        retainedIncomePct:     profile?.fiscal?.retainedIncomePct,
+        retainedIncomeBaseEur: profile?.fiscal?.retainedIncomeBaseEur,
         segsocial: {
           connected:            !!profile?.sources?.segsocial?.connected,
           contributionBaseEur:  profile?.sources?.segsocial?.contributionBaseEur,

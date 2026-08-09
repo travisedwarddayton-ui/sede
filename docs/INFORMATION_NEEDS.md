@@ -103,9 +103,12 @@ Sources: [Wolters Kluwer cuotas 2026](https://www.wolterskluwer.com/es-es/expert
 ## D. Elections and thresholds that are easy to miss
 
 - **Modelo 130 exemption**: an autónomo whose professional income is ≥ 70 %
-  subject to retención does not file 130 at all. Sede applies 130 to every
-  `autonomo` with no test of that threshold, so it can tell a person to file
-  something they are exempt from. **WRONG FOR SOME PERSONAS.**
+  subject to retención does not file 130 at all. COVERED as a prompt: the share
+  of invoice revenue stating a retención is computed from the tenant's own books
+  and, above 70 %, the card says so and asks them to check. It is not applied
+  automatically, because the rule turns on the activity being PROFESSIONAL and
+  Sede cannot tell that from a business activity without the IAE section. The
+  card never disappears — the 303 is due regardless.
 - **Retención rate on issued invoices**: 15 %, or 7 % for a first alta in a
   professional activity during the alta year and the two following calendar
   years. COVERED, and deliberately raised only as the window ENDS: while it is
@@ -164,7 +167,7 @@ surface for nobody — fail-closed, and gap 9 below.
 |---|---|---|
 | 1 | Alerts hardcoded six cards, ignoring the 14-modelo catalog | CLOSED — generated per persona from applicable modelos |
 | 2 | `Recurrence` could not express the 30 January exception | CLOSED — `dueDayByMonth` override; 303 and 130 close 30 Jan, 111/115/349 on the 20th |
-| 3 | 130 applied without the 70 %-retención exemption test | PARTIAL — the ratio is now computed (`retainedEurRevenue` / `totalEurRevenue`) and tested; still needs persisting to the profile before the card can act on it |
+| 3 | 130 applied without the 70 %-retención exemption test | CLOSED — ratio persisted to `fiscal.retainedIncomePct` and raised on the card above 70 %. Deliberately raised, not applied: Sede cannot tell a professional activity from a business one, and the 303 is due either way |
 | 4 | Cuota amount, tramo, regularización, tarifa plana clock | PARTIAL — TGSS driver built (`src/core/segsocial/fetch.ts`), default-off behind `SEDE_SEGSOCIAL_DRIVER_ENABLED` until one run is watched end to end. Base surfaces on the RETA card once read; tramo and regularización still need the income side |
 | 5 | Debts, aplazamientos, open expedientes have no card | CLOSED — one `aeat-standing` card, fail-closed on unread |
 | 6 | Pluriactividad refund right | CLOSED — card raised near the 30 April settlement. ⚠️ Research correction: TGSS pays this **de oficio** since the 2017 reform, so the card says check it arrived, never apply |
@@ -172,11 +175,20 @@ surface for nobody — fail-closed, and gap 9 below.
 | 8 | IT / cese de actividad | OPEN — the TGSS read exists now, but neither is on the pages it captures |
 | 9 | Nothing infers `withholds-irpf` or `pays-business-rent` | CLOSED — both emitted from Holded bills as candidate signals, so 111/115/190/180 reach the people they apply to and nobody else. Activates when Holded connects |
 
-Coverage after this pass: **filing deadlines are complete for any persona whose
-filer kinds Sede can infer**, which is the largest category and the one that was
-structurally broken. Everything under B, D, E and F remains open, and four of
-those eight items are blocked behind the same missing TGSS driver — which makes
-that driver the single highest-value next build, not another card.
+Coverage after seven passes: A, C, D, E and F are met for any persona whose
+filer kinds Sede can infer. What remains is not missing logic — it is data Sede
+cannot yet read:
+
+- the TGSS driver exists but has never run against a real session, so B stays
+  unproven rather than unbuilt;
+- IT and cese de actividad are not on the pages that read captures, so they need
+  new endpoints and portal research;
+- every Holded-derived signal (withholding, business rent, the retención ratio)
+  is written and tested but inert until Holded is connected.
+
+The honest statement of completeness is therefore: **the logic is complete for
+every need that has been researched; three of them are waiting on a data source,
+not on code.**
 
 
 ## Found by testing the classification
