@@ -623,56 +623,137 @@
      * that depend on a source nobody has connected yet — those stay visible but
      * say what they are waiting on rather than failing after the tap.
      */
+    /**
+     * Tasks are things Sede DOES, not questions you can ask it.
+     *
+     * The list used to be openers — "see where I stand", "look up a rule",
+     * "try a what-if". Useful, but they are conversations, and a screen called
+     * Tasks that only starts conversations tells you nothing about what the
+     * product can actually run on your behalf. Every entry below maps to real
+     * machinery in this repo, and says which systems it uses and what it needs
+     * before it can run.
+     *
+     *   post   runs it directly against an endpoint, no conversation
+     *   say    hands the work to the agent, which drives the graph
+     *   needs  gates on a connected source; the row stays visible either way,
+     *          so the capability is discoverable before it is available
+     */
     var TASKS = [
-      { id: 'status',    icon: '◎', title: 'See where I stand',
-        sub: 'Regime, deadlines, debts and notifications in one snapshot.',
-        say: 'Where do I stand right now?' },
-      { id: 'deadlines', icon: '◷', title: "Find out what's due next",
-        sub: 'Upcoming filings ranked by how soon they bite.',
-        say: 'What are my next deadlines?' },
-      { id: 'rule',      icon: '§', title: 'Look up a rule',
-        sub: 'Answered from the Spanish tax corpus, with citations — never from memory.',
-        say: 'I have a question about a Spanish tax rule: ' },
-      { id: 'whatif',    icon: '⑂', title: 'Try a what-if',
-        sub: 'Model a change to your tax structure before you commit to it.',
-        say: 'I want to explore a what-if on my tax structure.' },
-      // Holded is the accounting side: invoices, expenses, IVA. The agent
-      // reads it through the MCP tools registered in
-      // src/mcp-servers/holded/server.ts — list_invoices, list_purchases,
-      // list_contacts, query_transactions, query_parties,
-      // find_similar_transactions — so the task asks a question those tools
-      // can actually answer rather than inventing a capability.
-      //
-      // `needs` marks it as gated on a connection. The row stays visible when
-      // Holded is not connected and routes to the connect flow instead, so the
-      // capability is discoverable before it is available.
-      { id: 'holded',    icon: '🔌', title: 'Integrations',
-        sub: 'Connect Holded and your other sources. Invoices, expenses and IVA flow in from there.',
+      // 1 — src/core/dehu/fetch.ts, via POST /api/notifications/refresh.
+      { id: 'read-dehu', icon: '✉', title: 'Read my official notifications',
+        sub: 'Signs in to DEHú with your certificate, reads what is waiting and starts the ten-day clock on each one. Nothing to connect.',
+        uses: 'DEHú · your certificate',
+        post: '/api/notifications/refresh', running: 'Reading DEHú…' },
+
+      // 2 — src/core/profile/refresh.ts: AEAT mTLS + DEHú + TGSS + calendario
+      //     + Beckham, all in the window where the certificate exists.
+      { id: 'refresh-all', icon: '⟳', title: 'Refresh everything from my certificate',
+        sub: 'Pulls your censo, debts, aplazamientos and open expedientes from AEAT, re-reads DEHú and Seguridad Social, then recomputes which filings are yours and where you stand on Beckham.',
+        uses: 'AEAT · DEHú · Seguridad Social',
+        post: '/api/profile/refresh', running: 'Reading your file…' },
+
+      // 3 — src/agents/aeat/modelos/303/graph.ts over Holded invoice + bill
+      //     lines, with the scenario engine seeded from real signals.
+      { id: 'draft-303', icon: '∑', title: 'Draft this quarter from my books',
+        sub: 'Takes the quarter\'s invoices and bills out of Holded, works out the IVA repercutido and soportado and the 130 base, and models the alternatives before you file.',
+        uses: 'Holded · Modelo 303 engine',
         needs: 'holded',
-        say: 'Pull my Holded data: invoices issued and purchases this quarter, and what they mean for my next Modelo 303.' },
-      { id: 'permit',    icon: '⛨', title: 'Tell Sede my permit',
-        sub: 'Your residence permit and expiry. No portal Sede can read carries these, so it has to come from you — once.',
-        form: true },
-      { id: 'notices',   icon: '✉', title: 'Check official notifications',
-        sub: 'The ten-day clock on anything waiting in DEHú.',
-        tab: 'notifications', needs: 'dehu' },
+        say: 'Draft my Modelo 303 and Modelo 130 for the current quarter from my Holded books. Show me the figures you used, the scenarios you modelled, and anything that looks wrong.' },
+
+      // 4 — TGSS base (src/core/segsocial/fetch.ts) against Holded revenue.
+      { id: 'check-base', icon: '≈', title: 'Check my cuota against what I earn',
+        sub: 'Compares the base you are actually paying on against the income in your books, and works out what moving tramo would cost or save before the window closes.',
+        uses: 'Seguridad Social · Holded',
+        needs: 'holded',
+        say: 'Compare the contribution base I am paying on against my real income from my books. What tramo should I be in, and what would changing it cost or save me this year?' },
+
+      // 5 — src/agents/aeat/holded-bridge/graph.ts: deterministic source
+      //     classification with anomaly flags, no LLM in the loop.
+      { id: 'classify-income', icon: '⊞', title: 'Sort my income by source',
+        sub: 'Classifies every invoice as Spanish or foreign source from currency, customer country and billing wording, and flags the ones it cannot decide instead of guessing.',
+        uses: 'Holded · source classifier',
+        needs: 'holded',
+        say: 'Classify my invoices by source, Spanish or foreign, and show me the ones you could not decide and why they matter.' },
     ];
+
+    /**
+     * Not an automation, and the list must not pretend otherwise. No portal
+     * Sede can read carries a residence permit or its expiry, so this one is
+     * the user telling us, once.
+     */
+    var MANUAL = [
+      { id: 'permit', icon: '⛨', title: 'Tell Sede my permit',
+        sub: 'Your residence permit and expiry. Nothing Sede can read carries these, so they have to come from you.',
+        form: true },
+    ];
+
+    /**
+     * Run an automation directly.
+     *
+     * The button is the work, so it has to show the work happening and then say
+     * what came back. Reuses the same PENDING_NOTE queue the DEHú fetch uses,
+     * so a failure survives the re-render that reports it rather than being
+     * destroyed by it — and, as everywhere else tonight, a failed run says it
+     * failed rather than rendering as an empty result.
+     */
+    function runTaskPost(task, btn) {
+      var label = btn.querySelector('b');
+      var was = label ? label.textContent : '';
+      if (label) label.textContent = task.running || 'Working…';
+      btn.disabled = true;
+      fetch(task.post, { method: 'POST', credentials: 'same-origin' })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (d) {
+          btn.disabled = false;
+          if (label) label.textContent = was;
+          // Every endpoint here answers differently; `summary` is what the
+          // cert-driven reads return, and an explicit failure must not be
+          // reported as a quiet success.
+          var line = d && (d.summary || d.error);
+          PENDING_NOTE = (d && d.ok === false)
+            ? 'Could not finish: ' + (line || 'unknown error')
+            : (line ? task.title + ' — ' + line : task.title + ' — done.');
+          renderAgents();
+          if (PENDING_NOTE) {
+            var note = document.createElement('div');
+            note.className = 'fetch-note';
+            note.textContent = PENDING_NOTE;
+            PENDING_NOTE = '';
+            host.prepend(note);
+          }
+        })
+        .catch(function (e) {
+          btn.disabled = false;
+          if (label) label.textContent = was;
+          var note = document.createElement('div');
+          note.className = 'fetch-note';
+          note.textContent = 'Could not reach Sede: ' + e.message;
+          host.prepend(note);
+        });
+    }
+
+    function agentCard(t) {
+      return '<li><button class="agentcard" data-task="' + esc(t.id) + '" type="button">'
+        +      '<span class="agentcard-icon">' + esc(t.icon) + '</span>'
+        +      '<span class="agentcard-text"><b>' + esc(t.title) + '</b>'
+        +        '<span>' + esc(t.sub) + '</span>'
+        +        (t.uses ? '<span class="agentcard-uses">' + esc(t.uses) + '</span>' : '')
+        +      '</span>'
+        +      '<span class="agentcard-go" aria-hidden="true">›</span>'
+        +    '</button></li>';
+    }
 
     function renderAgents() {
       head.hidden = true;
       host.className = 'drill';
       host.innerHTML = ''
         + '<div class="drill-head"><h1>Tasks</h1>'
-        +   '<p>Pick what you want to get done. It opens in the panel at the bottom, '
-        +      'so you keep this screen.</p></div>'
-        + '<ul class="agentcards">' + TASKS.map(function (t) {
-            return '<li><button class="agentcard" data-task="' + esc(t.id) + '" type="button">'
-              +      '<span class="agentcard-icon">' + esc(t.icon) + '</span>'
-              +      '<span class="agentcard-text"><b>' + esc(t.title) + '</b>'
-              +        '<span>' + esc(t.sub) + '</span></span>'
-              +      '<span class="agentcard-go" aria-hidden="true">›</span>'
-              +    '</button></li>';
-          }).join('') + '</ul>';
+        +   '<p>Things Sede runs for you, and what each one uses. Anything needing '
+        +      'a source you have not connected still shows, so you can see what it would do.</p></div>'
+        + '<ul class="agentcards">' + TASKS.map(agentCard).join('') + '</ul>'
+        + '<div class="drill-head drill-head--sub"><h2>Not automatic</h2>'
+        +   '<p>Nothing Sede can read carries this, so it has to come from you.</p></div>'
+        + '<ul class="agentcards">' + MANUAL.map(agentCard).join('') + '</ul>';
     }
 
     /**
@@ -1223,9 +1304,13 @@
       }
       var pick = e.target.closest('[data-task]');
       if (pick) {
-        var task = TASKS.filter(function (t) { return t.id === pick.getAttribute('data-task'); })[0];
+        var wanted = pick.getAttribute('data-task');
+        var task = TASKS.concat(MANUAL).filter(function (t) { return t.id === wanted; })[0];
         if (!task) return;
         if (task.form) { renderPermitForm(); return; }
+        // A task with an endpoint IS the automation — it runs, rather than
+        // opening a conversation about running.
+        if (task.post) { runTaskPost(task, pick); return; }
         if (task.needs) {
           // Ask the profile, do not guess. An unconnected source must route to
           // the connect flow, and a connected one must not send the user

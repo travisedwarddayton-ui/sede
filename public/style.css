@@ -3097,3 +3097,19 @@ body { background: var(--bg); color: var(--ink); line-height: 1.45; }
   .modal-body { padding-top: 12px; }
   .modal { max-height: 88dvh; }
 }
+
+/* What a task uses, under its description. Quiet on purpose: it is provenance,
+   not a selling point, and it is there so a row cannot promise a capability
+   without naming the system it depends on. */
+.agentcard-uses {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  letter-spacing: .2px;
+  color: var(--muted);
+}
+.drill-head--sub { margin-top: 26px; }
+.drill-head--sub h2 {
+  font-size: 13px; font-weight: 600; color: var(--muted);
+  letter-spacing: .3px; text-transform: uppercase;
+}
